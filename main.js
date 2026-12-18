@@ -1,0 +1,305 @@
+// Pop-up Atlas composition root.
+// URL params: ?seed=N  ?quality=low|med|high  ?mute=1  ?hint=0  ?night=1  ?life=0  ?animals=0
+import * as THREE from 'three';
+import { CONFIG, QUALITY, TILE_SIZE } from './core/config.js';
+import { bus } from './core/events.js';
+import { state } from './core/state.js';
+import { createLoop } from './core/loop.js';
+import { loadAssets } from './assets/loader.js';
+import { createWFC } from './world/wfc.js';
+import { createWorld } from './world/world.js';
+import { createTraveller } from './player/traveller.js';
+import { createControls } from './player/controls.js';
+import { createFollowCamera } from './camera/follow.js';
+import { createRenderer } from './render/renderer.js';
+import { createLights } from './render/lights.js';
+import { createPost } from './render/post.js';
+import { createMaterials } from './render/materials.js';
+import { createPaperAudio } from './audio/paper.js';
+import { createMusic } from './audio/music.js';
+import { createDayNight } from './render/daynight.js';
+import { createLife } from './life/life.js';
+import { createAnimals } from './life/animals.js';
+import { createGame } from './game/index.js';
+import { createProgress } from './game/progress.js';
+import { createViews } from './camera/views.js';
+import { createTouchUI } from './ui/touch-ui.js';
+import { createPuzzles } from './game/puzzles.js';
+import { createGuide } from './game/guide.js';
+import { createHomeward } from './game/homeward.js';
+import { createQuest } from './game/quest.js';
+import { getItem } from './core/storage.js';
+// Allocation-free two-dimensional length.
+const hypot2 = (a, b) => Math.sqrt(a * a + b * b);
+
+const params = new URLSearchParams(location.search);
+const seedParam = parseInt(params.get('seed') ?? '', 10);
+const seed = Number.isFinite(seedParam) ? seedParam : CONFIG.DEFAULT_SEED;
+function autoQuality() {
+  // Auto tier: estimate rendered pixels (CSS area x clamped DPR). A 4K-class PC lands on med/low,
+  // phones (small CSS area) stay high - matches the observed "PC slow, phone smooth" split.
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const mp = (window.innerWidth * dpr) * (window.innerHeight * dpr) / 1e6;
+  return mp > 12 ? 'low' : mp > 6 ? 'med' : 'high';
+}
+const muted = params.get('mute') === '1';
+const showHint = params.get('hint') !== '0';
+
+state.seed = seed;
+
+async function boot(quality, { resume = false, onProgress, resetPuzzle = false } = {}) {
+  state.quality = quality;
+  // One shared progress instance: the landing page (continue/restore) and the game systems
+  // (explore/scraps/lanterns) must read and write the very same in-memory save.
+  const progress = createProgress({ seed });
+  const canvas = document.getElementById('atlas');
+  const hint = document.getElementById('hint');
+
+  const scene = new THREE.Scene();
+  const { renderer, setSize: setRendererSize } = createRenderer({ canvas, quality });
+  const materials = createMaterials({ quality });
+  const audio = createPaperAudio({ muted });
+  // Endless Book puzzle layer: fold-key cards + the sealed wall row (chapter 1 blueprint).
+  const puzzles = createPuzzles({ seed, progress, scene, materials });
+  state.puzzles = puzzles; // 共享给 launch（NEW 重置用）
+  // NEW · 回到起点：本章谜题重置（谜题实例读档之后执行，确保钥匙重放、墙重新密封）
+  if (resetPuzzle && puzzles.resetChapter) puzzles.resetChapter();
+  const assets = await loadAssets({ materials, renderer, quality, onProgress: (f) => { if (onProgress) onProgress(f); } });
+  materials.setTextures(assets.textures);
+  const lights = createLights({ scene, quality });
+  const wfc = createWFC({ seed });
+  const world = createWorld({ scene, assets, wfc, materials, quality, puzzles });
+  const traveller = createTraveller({ scene, assets, world, materials });
+  if (typeof window !== 'undefined') window.__pt = traveller.position; // debug hook: live position ref
+  if (typeof window !== 'undefined') window.__ptWorld = world; // debug hook: tileAt/waterKindAt for tests
+  const follow = createFollowCamera({ aspect: window.innerWidth / Math.max(1, window.innerHeight) });
+  const controls = createControls({ domElement: canvas, camera: follow.camera, traveller });
+  if (typeof window !== 'undefined') window.__ptMark = controls.mark; // debug hook: click marker mesh
+  if (typeof window !== 'undefined') window.__ptCam = follow.camera; // debug hook: main camera for projections
+  if (typeof window !== 'undefined') window.__ptCtl = controls; // debug hook: click target (extended)
+  const views = createViews({ follow }); // V cycles camera views
+  // On-screen buttons on coarse-pointer devices; replays the keyboard shortcuts (Shift/Ctrl/Tab/N/M/V).
+  createTouchUI();
+  const post = createPost({ renderer, scene, camera: follow.camera, quality });
+  const music = createMusic({ audio });
+  puzzles.attachMusic(music); // 折页之钥的音效走 music.chime（late bind）
+  const daynight = createDayNight({ scene, night: params.get('night') === '1' });
+  // ambient life + weather (leaves, snow, rain, birds, chimney smoke, fireflies ...): 2 draw calls; ?life=0 disables it
+  const life = params.get('life') === '0' || CONFIG.life.enabled === false ? null : createLife({ scene, assets, wfc, world, daynight, camera: follow.camera, quality, seed });
+  // living animals (cats, sheep, hens, ducks ...): cut-paper cards on risen tiles, 2 draw calls; ?animals=0 disables them
+  const animals = params.get('animals') === '0' || CONFIG.animals.enabled === false ? null : createAnimals({ scene, renderer, world, wfc, traveller, daynight, assets, seed, quality });
+  if (typeof window !== 'undefined') window.__ptAn = animals; // debug hook: live pets() / stats() for tests
+  // Guide layer (pet-follow hint ...): paper tutorial cards projected above the traveller.
+  const guide = createGuide({ follow, traveller, animals });
+  state.guide = guide;
+  if (typeof window !== 'undefined') window.__ptGuide = guide; // debug hook: registerHint/customs state
+  // Gameplay progress is saved independently for each world seed.
+  const game = createGame({ scene, renderer, world, wfc, traveller, follow, controls, lights, post, daynight, music, audio, life, assets, materials, progress, seed, quality });
+  follow.setAssistGate(game.modal);
+  // N: day / night, M: music on / off. The map page's speaker button asks via 'music:toggle'
+  // (keyboard events are captured while the map is open); both paths answer 'music:state'.
+  window.addEventListener('keydown', (e) => {
+    if (e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (state.inputLock && e.code !== 'KeyM') return; // fishing: only music answers the keyboard
+    if (e.code === 'KeyN') daynight.toggle();
+    else if (e.code === 'KeyV' && !game.modal()) views.next();
+    else if (e.code === 'KeyM') { const on = music.toggle(); bus.emit('music:state', { on }); }
+  });
+  bus.on('music:toggle', () => { const on = music.toggle(); bus.emit('music:state', { on }); });
+
+  // The tiles cast shadows through BatchedMeshes, everything else through plain meshes.
+  // three uses ONE internal depth material for all shadow casters and re-derives its whole program-parameter
+  // set whenever the object class flips (batched <-> plain) - twice per frame, ~6 kB of garbage each frame.
+  // A second, identical depth material for the plain meshes removes the flip.
+  const plainDepth = new THREE.MeshDepthMaterial();
+  scene.traverse((o) => { if (o.isMesh && !o.isBatchedMesh && !o.isInstancedMesh && o.castShadow && !o.customDepthMaterial) o.customDepthMaterial = plainDepth; });
+
+  // ---- one simulation tick (order is part of the contract) ------------------------------------
+  const idle = { x: 0, z: 0 };
+  const _right = new THREE.Vector3();
+
+  function update(dt) {
+    state.time = loop.time;
+    state.frame = loop.frame;
+    const input = controls.getInput(dt) || idle;
+    traveller.update(dt, game.modal() ? idle : input); // No walking while the atlas page is open.
+    const p = traveller.position;
+    const t = state.traveller;
+    t.x = p.x; t.y = p.y; t.z = p.z;
+    t.dirX = traveller.moveDir.x; t.dirZ = traveller.moveDir.z; t.speed = traveller.speed;
+    _right.setFromMatrixColumn(follow.camera.matrixWorld, 0);
+    const rl = hypot2(_right.x, _right.z) || 1;
+    state.listener.x = p.x; state.listener.z = p.z;
+    state.listener.rightX = _right.x / rl; state.listener.rightZ = _right.z / rl;
+    world.update(dt, p, traveller.moveDir);
+    puzzles.update(dt, p);
+    if (guide) guide.update(dt);
+    if (state.homeward) state.homeward.update(dt); // AFTER traveller.update: owns position.y during the whirl
+    views.update(dt);
+    follow.update(dt, traveller);
+    daynight.update(dt);
+    if (life) life.update(dt, p, follow.camera);
+    if (animals) animals.update(dt);
+    game.update(dt);
+    lights.update(dt, traveller, follow.camera);
+    materials.update(dt);
+  }
+
+  function render(dt) {
+    post.setFocus(follow.focusPoint);
+    post.render(dt);
+    game.atlasmap.render(); // Drawn over the finished frame; no-op while closed.
+  }
+
+  const loop = createLoop({ update, render });
+
+  // ---- resize -----------------------------------------------------------------------------------
+  function resize() {
+    const w = Math.max(1, window.innerWidth);
+    const h = Math.max(1, window.innerHeight);
+    setRendererSize(w, h);
+    follow.setAspect(w / h);
+    post.setSize(w, h);
+    bus.emit('resize', { width: w, height: h, dpr: renderer.getPixelRatio() });
+  }
+  window.addEventListener('resize', resize);
+
+  // ---- hint (the only on-screen text) -----------------------------------------------------------
+  if (showHint) {
+    hint.classList.add('on');
+    bus.once('input:first', () => hint.classList.remove('on'));
+  } else hint.remove();
+
+  // Find a safe standable spot near (x, z) - spiral outward, without skipping the opening fold.
+  function spiralFind(x, z) {
+    if (world.isWalkable(x, z)) return [x, z];
+    for (let r = 0.25; r <= TILE_SIZE * 3; r += 0.25) {
+      for (let i = 0; i < 16; i++) {
+        const a = (i / 16) * Math.PI * 2;
+        const nx = x + Math.cos(a) * r;
+        const nz = z + Math.sin(a) * r;
+        if (world.isWalkable(nx, nz)) return [nx, nz];
+      }
+    }
+    return [x, z];
+  }
+
+  // ---- start ------------------------------------------------------------------------------------------
+  if (animals) await animals.ready;
+  resize();
+  // Continue: restore the last saved spot (and heading); otherwise spawn at the origin.
+  // WFC generates any chunk deterministically, so a far-away save point streams in just fine.
+  const saved = resume ? progress.getPlayer() : null;
+  const [sx, sz] = spiralFind(saved ? saved.x : 0, saved ? saved.z : 0);
+  traveller.teleport(sx, sz, saved ? saved.dx : 0, saved ? saved.dz : -1);
+  controls.clearTarget();
+  puzzles.setup(sx, sz, world); // place prologue crystals once the spawn point is known
+  // 任务系统雏形（第三批）：任务栏 + 材料屋（旗+门框标识 + 靠近提示）+ 地图黄色问号
+  state.quest = createQuest({ scene, world, progress, guide, materials, spawn: { x: sx, z: sz } });
+  state.quest.setup();
+  if (typeof window !== 'undefined') window.__ptQuest = state.quest;
+  // 回到出生点（H / 屏幕按钮）：纸圈龙卷风 + 渐黑转场，落定即存档
+  state.homeward = createHomeward({ scene, traveller, follow, lights, spawn: { x: sx, z: sz }, progress, modalGate: game.modal });
+  update(0);
+  follow.snap(traveller);
+  _right.setFromMatrixColumn(follow.camera.matrixWorld, 0);
+  const rl = hypot2(_right.x, _right.z) || 1;
+  state.listener.rightX = _right.x / rl; state.listener.rightZ = _right.z / rl;
+  if (world.faceCamera) world.faceCamera();
+  if (life) life.update(0, traveller.position, follow.camera);
+  lights.update(0, traveller, follow.camera);
+  render(0);
+  // Landing-page "continue" support: remember where the traveller stands whenever the page hides.
+  const saveSpot = () => {
+    progress.setPlayer(traveller.position.x, traveller.position.z, traveller.moveDir.x, traveller.moveDir.z);
+    progress.save();
+  };
+  window.addEventListener('pagehide', saveSpot);
+  document.addEventListener('visibilitychange', () => { if (document.hidden) saveSpot(); });
+
+  loop.start();
+}
+
+// ---- landing page / 登录页：pick a quality tier, then bind the book ----------------------
+const landing = document.getElementById('landing');
+const qBtns = Array.from(document.querySelectorAll('#landing .q-btn'));
+const urlQuality = params.get('quality');
+const preset = urlQuality && QUALITY[urlQuality] ? urlQuality : 'auto';
+for (const b of qBtns) b.classList.toggle('on', b.dataset.q === preset);
+for (const b of qBtns) {
+  b.addEventListener('click', () => {
+    for (const o of qBtns) o.classList.toggle('on', o === b);
+  });
+}
+
+// Has this seed seen a traveller before? Then the book offers to continue where it left off.
+const savedSpot = (() => {
+  try {
+    const raw = getItem('popup-atlas:v1:' + seed);
+    if (!raw) return null;
+    const data = JSON.parse(raw);
+    const p = data && data.player;
+    return p && typeof p.x === 'number' && typeof p.z === 'number'
+      ? { x: p.x, z: p.z, dx: typeof p.dx === 'number' ? p.dx : 0, dz: typeof p.dz === 'number' ? p.dz : -1 }
+      : null;
+  } catch { return null; }
+})();
+
+// Two entries: PLAY/CONTINUE resumes from the last saved spot; NEW restarts at the origin
+// (exploration/collect progress kept - only the traveller returns home).
+const playBtn = document.getElementById('play');
+const newBtn = document.getElementById('new');
+const startBtns = [
+  { el: playBtn, resume: !!savedSpot },
+  { el: newBtn, resume: false },
+];
+if (savedSpot) playBtn.querySelector('.txt').textContent = '\u25B6\u00A0\u00A0PLAY · 继续旅程';
+else newBtn.classList.add('hidden');
+
+// The progress bar is a performance, not a report: it drifts toward 92% so the player sees
+// things happening while the assets load, and snaps to 100% the moment the book is bound.
+function launch(btn, resume) {
+  for (const s of startBtns) if (s.el !== btn) s.el.classList.add('hidden');
+  const fill = btn.querySelector('.fill');
+  const txt = btn.querySelector('.txt');
+  btn.classList.add('loading');
+  btn.disabled = true;
+  landing.classList.add('launching');
+
+    // 每秒涨 10%（拍板）：真实加载进度优先——电脑快时进度条跟着真跑，慢加载按每秒 10%
+    // 保底，9 秒到 90% 封顶等真实完成，完成瞬间跳 100%。
+    let p = 0;
+    let realFrac = 0;
+    const t0 = performance.now();
+    const timer = setInterval(() => {
+      const t = (performance.now() - t0) / 1000;
+      p = Math.min(90, Math.max(realFrac * 100, t * 10));
+      fill.style.width = p + '%';
+      txt.textContent = 'LOADING · ' + Math.round(p) + '%';
+    }, 100);
+
+    const qualitySel = qBtns.find((b) => b.classList.contains('on'));
+    const chosen = qualitySel && qualitySel.dataset.q !== 'auto' ? qualitySel.dataset.q : autoQuality();
+
+    boot(chosen, { resume, onProgress: (f) => { realFrac = f; }, resetPuzzle: !resume })
+    .then(() => {
+      clearInterval(timer);
+      fill.style.width = '100%';
+      txt.textContent = 'LOADING · 100%';
+      setTimeout(() => {
+        landing.classList.add('gone');
+        setTimeout(() => landing.remove(), 1400);
+      }, 420); // let the player see the bar hit 100% before the page turns
+    })
+    .catch((err) => {
+      console.error('[atlas] boot failed', err);
+      clearInterval(timer);
+      for (const s of startBtns) s.el.classList.remove('hidden');
+      btn.classList.remove('loading');
+      btn.disabled = false;
+      fill.style.width = '0%';
+      txt.textContent = s.resume ? '▶\u00A0\u00A0PLAY · 继续旅程' : '▶\u00A0\u00A0PLAY · 开始游戏';
+      landing.classList.remove('launching');
+    });
+}
+for (const s of startBtns) s.el.addEventListener('click', () => launch(s.el, s.resume));

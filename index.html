@@ -1,0 +1,219 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+    <meta name="theme-color" content="#1c2c34" />
+    <title>Papertrails · Endless Book / 无尽谜题之书</title>
+    <meta name="description" content="Explore an endless paper world. Wander through handcrafted villages, forests, and winding trails in Papertrails." />
+    <link rel="canonical" href="https://xikhar.github.io/papertrails/" />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Papertrails" />
+    <meta property="og:title" content="Papertrails" />
+    <meta property="og:description" content="Explore an endless paper world. Wander through handcrafted villages, forests, and winding trails." />
+    <meta property="og:url" content="https://xikhar.github.io/papertrails/" />
+    <meta property="og:image" content="https://xikhar.github.io/papertrails/social-card.jpg" />
+    <meta property="og:image:type" content="image/jpeg" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="A traveller exploring Papertrails, a colorful pop-up paper world." />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="Papertrails" />
+    <meta name="twitter:description" content="Explore an endless paper world. Wander through handcrafted villages, forests, and winding trails." />
+    <meta name="twitter:image" content="https://xikhar.github.io/papertrails/social-card.jpg" />
+    <meta name="twitter:image:alt" content="A traveller exploring Papertrails, a colorful pop-up paper world." />
+    <link rel="icon" href="data:," />
+    <style>
+      html, body { margin: 0; height: 100%; overflow: hidden; background: #1c130d; }
+      canvas#atlas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; outline: none; }
+      /* The only on-screen text allowed in game: a plain fading hint. No panels, no buttons. */
+      #hint {
+        position: fixed; left: 0; right: 0; bottom: 4.5vh; text-align: center;
+        font: 500 13px/1 Georgia, 'Times New Roman', serif; letter-spacing: 0.14em;
+        color: rgba(255, 240, 214, 0.78); text-shadow: 0 1px 6px rgba(20, 10, 0, 0.55);
+        pointer-events: none; user-select: none; opacity: 0; transition: opacity 1.4s ease;
+      }
+      #hint.on { opacity: 1; }
+
+      /* ============================== LANDING / 登录页 ============================== */
+      #landing {
+        position: fixed; inset: 0; z-index: 50; cursor: auto;
+        display: flex; align-items: center; justify-content: center;
+        background: linear-gradient(180deg, #24363e 0%, #1c2c34 52%, #15232b 100%);
+        transition: opacity 1.2s ease;
+      }
+      #landing.gone { opacity: 0; pointer-events: none; }
+
+      /* ---- 动态山水背景：远山 / 小桥 / 流水 / 炊烟 / 飞鸟，纯 CSS+SVG 剪影 ---- */
+      .scene { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
+      .scene svg { position: absolute; }
+      .hills { left: 0; width: 100%; }
+      .hills.far { bottom: 19%; height: 30vh; }
+      .hills.near { bottom: 19%; height: 20vh; }
+      .water { position: absolute; left: 0; right: 0; bottom: 0; height: 20%;
+        background: linear-gradient(180deg, rgba(21, 42, 50, 0.92), rgba(13, 26, 33, 0.96)); }
+      .shimmer { position: absolute; height: 2px; border-radius: 2px;
+        background: rgba(214, 236, 238, 0.35); animation: drift 6s ease-in-out infinite alternate; }
+      @keyframes drift { from { transform: translateX(-12px); opacity: 0.4; } to { transform: translateX(12px); opacity: 0.9; } }
+      .bridge { bottom: 17%; left: 10%; width: min(300px, 42vw); }
+      .house { bottom: 19.5%; right: 12%; width: 104px; }
+      .smoke { position: absolute; width: 12px; height: 12px; border-radius: 50%;
+        background: rgba(226, 240, 240, 0.3); filter: blur(5px); opacity: 0;
+        animation: rise 8s linear infinite; }
+      @keyframes rise {
+        0% { transform: translate(0, 0) scale(0.5); opacity: 0; }
+        12% { opacity: 0.5; }
+        60% { opacity: 0.3; }
+        100% { transform: translate(18px, -110px) scale(2); opacity: 0; }
+      }
+      .bird { position: absolute; left: 0; top: 16%; opacity: 0; animation: fly 27s linear infinite; }
+      .bird.b2 { top: 24%; animation-delay: 13s; animation-duration: 31s; }
+      .bird svg { animation: flap 0.7s ease-in-out infinite alternate; }
+      @keyframes flap { from { transform: scaleY(0.55); } to { transform: scaleY(1.15); } }
+      @keyframes fly {
+        0% { transform: translateX(-8vw); opacity: 0; }
+        4% { opacity: 0.75; }
+        38% { opacity: 0.75; }
+        44%, 100% { transform: translateX(108vw); opacity: 0; }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .shimmer, .smoke, .bird, .bird svg { animation: none; }
+        .bird { display: none; }
+        .smoke { opacity: 0.25; }
+      }
+
+      /* ---- 面板与文字（亮白） ---- */
+      .panel {
+        position: relative; z-index: 2; width: min(560px, 92vw); max-height: 94vh; overflow-y: auto;
+        box-sizing: border-box;
+        text-align: center; color: #f6f3ea; cursor: auto;
+        background: rgba(14, 24, 30, 0.42);
+        border: 1px solid rgba(255, 255, 255, 0.14);
+        border-radius: 10px;
+        padding: clamp(24px, 4.5vh, 44px) clamp(22px, 5vw, 52px) clamp(18px, 3vh, 30px);
+        backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
+        box-shadow: 0 30px 70px rgba(0, 0, 0, 0.45);
+        animation: cardIn 0.9s ease both;
+        scrollbar-width: thin;
+      }
+      @keyframes cardIn { from { opacity: 0; transform: translateY(26px); } }
+
+      .t-en { font: 700 clamp(26px, 5vw, 40px)/1.1 Georgia, 'Times New Roman', serif; letter-spacing: 0.16em; text-align: center; color: #fdfcf8; text-shadow: 0 2px 18px rgba(0, 0, 0, 0.4); }
+      .t-cn { font: 500 clamp(15px, 3vw, 21px)/1.4 Georgia, 'STSong', 'SimSun', serif; letter-spacing: 0.42em; text-align: center; color: rgba(253, 252, 248, 0.92); margin-top: 6px; padding-left: 0.42em; }
+      .t-sub { text-align: center; font: italic 400 12.5px/1.5 Georgia, serif; color: rgba(253, 252, 248, 0.62); margin: 8px 0 0; }
+      .rule { height: 0; border-top: 1px dashed rgba(255, 255, 255, 0.22); margin: clamp(12px, 2.4vh, 20px) 8%; }
+
+      .sec-label { font: 600 10.5px/1 Georgia, serif; letter-spacing: 0.22em; color: rgba(253, 252, 248, 0.58); text-align: center; margin-bottom: 9px; }
+      .q-options { display: flex; gap: 8px; justify-content: center; flex-wrap: wrap; }
+      .q-btn {
+        font: 600 12px/1 Georgia, serif; letter-spacing: 0.06em;
+        padding: 9px 13px; border-radius: 3px; cursor: pointer;
+        background: rgba(255, 255, 255, 0.08); color: rgba(253, 252, 248, 0.85); border: 1px solid rgba(255, 255, 255, 0.35);
+        transition: transform 0.18s ease, box-shadow 0.18s ease, background 0.18s ease;
+      }
+      .q-btn:hover { background: rgba(255, 255, 255, 0.16); }
+      .q-btn.on { background: #f7f4ea; color: #1f323a; transform: translateY(-3px); box-shadow: 0 7px 14px rgba(0, 0, 0, 0.35); border-color: #f7f4ea; }
+
+      .keys { font: 400 12.5px/1.9 Georgia, serif; color: rgba(253, 252, 248, 0.82); text-align: center; }
+      .keys b { font-weight: 700; color: #1f323a; background: rgba(247, 244, 234, 0.92); padding: 1.5px 7px; border-radius: 3px; border: 1px solid rgba(255, 255, 255, 0.5); box-shadow: 0 1.5px 0 rgba(0, 0, 0, 0.25); }
+      .keys-touch { display: none; font: 400 13px/2 Georgia, serif; color: rgba(253, 252, 248, 0.82); text-align: center; }
+      @media (pointer: coarse) { .keys-pc { display: none; } .keys-touch { display: block; } }
+
+      .start-btn {
+        position: relative; /* anchor for the .fill progress bar */
+        display: block; width: min(420px, 100%); margin: clamp(14px, 2.6vh, 22px) auto 0;
+        padding: 15px 10px; cursor: pointer; border: none; border-radius: 4px;
+        font: 700 16px/1 Georgia, 'STSong', serif; letter-spacing: 0.14em;
+        background: #f7f3e8; color: #1f323a;
+        box-shadow: 0 6px 16px rgba(0, 0, 0, 0.4), 0 1px 0 rgba(255, 255, 255, 0.6) inset;
+        transition: transform 0.16s ease, box-shadow 0.16s ease, opacity 0.16s ease;
+      }
+      .start-btn:hover { transform: translateY(-2px); box-shadow: 0 12px 26px rgba(0, 0, 0, 0.5), 0 1px 0 rgba(255, 255, 255, 0.6) inset; }
+      .start-btn.loading, .start-btn.loading:hover { cursor: wait; transform: none; }
+      .start-btn:disabled { cursor: wait; }
+      .start-btn.secondary { background: transparent; color: #6d5227; border: 1.5px solid rgba(122, 90, 48, 0.5); box-shadow: none; font-weight: 600; }
+      .start-btn.secondary:hover { background: rgba(122, 90, 48, 0.08); }
+      .start-btn.hidden { display: none; }
+      .start-btn .fill { position: absolute; left: 0; top: 0; bottom: 0; width: 0%; background: linear-gradient(90deg, #ffc247, #ff9d2e); z-index: 0; transition: width 0.18s ease; }
+      .start-btn .txt { position: relative; z-index: 1; }
+
+      @media (max-height: 640px) { .panel { padding-top: 18px; } .rule { margin: 8px 8%; } .t-sub { margin-top: 4px; } }
+    </style>
+  </head>
+  <body>
+    <canvas id="atlas" tabindex="0"></canvas>
+    <div id="hint">WASD / click to walk &nbsp;·&nbsp; Shift run &nbsp;·&nbsp; Tab map &nbsp;·&nbsp; N night &nbsp;·&nbsp; M music &nbsp;·&nbsp; V view &nbsp;·&nbsp; touch: on-screen buttons</div>
+
+    <!-- ============ LANDING / 登录页：点 PLAY 从上次退出处装订书页 ============ -->
+    <div id="landing">
+      <div class="scene" aria-hidden="true">
+        <svg class="hills far" viewBox="0 0 900 260" preserveAspectRatio="none">
+          <path fill="rgba(196, 219, 222, 0.10)" d="M0,210 Q90,120 200,150 Q300,175 380,120 Q470,60 570,110 Q660,150 740,110 Q820,75 900,130 L900,260 L0,260 Z"/>
+        </svg>
+        <svg class="hills near" viewBox="0 0 900 200" preserveAspectRatio="none">
+          <path fill="rgba(176, 203, 208, 0.16)" d="M0,170 Q120,90 240,130 Q340,160 430,110 Q540,50 650,100 Q750,140 830,105 Q870,88 900,100 L900,200 L0,200 Z"/>
+        </svg>
+        <svg class="bridge" viewBox="0 0 260 120">
+          <path fill="rgba(203, 224, 227, 0.28)" fill-rule="evenodd" d="M0,112 L0,80 Q130,14 260,80 L260,112 L236,112 L236,106 Q130,52 24,106 L24,112 Z M78,112 Q130,58 182,112 Z"/>
+        </svg>
+        <svg class="house" viewBox="0 0 120 84">
+          <path fill="rgba(203, 224, 227, 0.30)" d="M8,44 L60,10 L112,44 L100,44 L100,78 L20,78 L20,44 Z M82,24 L82,4 L90,4 L90,26 Z"/>
+        </svg>
+        <div class="smoke" style="right: calc(12% + 23px); bottom: calc(19.5% + 63px);"></div>
+        <div class="smoke" style="right: calc(12% + 23px); bottom: calc(19.5% + 63px); animation-delay: 2.7s;"></div>
+        <div class="smoke" style="right: calc(12% + 23px); bottom: calc(19.5% + 63px); animation-delay: 5.4s;"></div>
+        <div class="water">
+          <i class="shimmer" style="left: 8%; top: 30%; width: 90px;"></i>
+          <i class="shimmer" style="left: 30%; top: 55%; width: 130px; animation-delay: 1.2s;"></i>
+          <i class="shimmer" style="left: 55%; top: 25%; width: 70px; animation-delay: 2.1s;"></i>
+          <i class="shimmer" style="left: 70%; top: 60%; width: 110px; animation-delay: 0.6s;"></i>
+          <i class="shimmer" style="left: 18%; top: 75%; width: 100px; animation-delay: 1.8s;"></i>
+          <i class="shimmer" style="left: 82%; top: 40%; width: 60px; animation-delay: 2.6s;"></i>
+        </div>
+        <div class="bird">
+          <svg width="26" height="10" viewBox="0 0 26 10"><path fill="none" stroke="rgba(240, 246, 246, 0.85)" stroke-width="1.6" stroke-linecap="round" d="M1,8 Q7,1 13,7 Q19,1 25,8"/></svg>
+        </div>
+        <div class="bird b2">
+          <svg width="20" height="8" viewBox="0 0 26 10"><path fill="none" stroke="rgba(240, 246, 246, 0.7)" stroke-width="1.6" stroke-linecap="round" d="M1,8 Q7,1 13,7 Q19,1 25,8"/></svg>
+        </div>
+      </div>
+
+      <div class="panel">
+        <div class="t-en">ENDLESS&nbsp;BOOK</div>
+        <div class="t-cn">无尽谜题之书</div>
+        <div class="t-sub">a paper traveller · an endless pop-up book</div>
+
+        <div class="rule"></div>
+
+        <div class="sec-label">画面质量 · QUALITY</div>
+        <div class="q-options">
+          <button class="q-btn" data-q="low">LOW 流畅</button>
+          <button class="q-btn" data-q="med">MED 均衡</button>
+      <button class="q-btn on" data-q="auto">AUTO 自动</button>
+      <button class="q-btn" data-q="high">HIGH 精细</button>
+        </div>
+
+        <div class="rule"></div>
+
+        <div class="sec-label">操作 · CONTROLS</div>
+        <div class="keys keys-pc">
+          <b>W A S D</b> / 点击 走路 &nbsp;·&nbsp; <b>Shift</b> 奔跑<br>
+          <b>Tab</b> 地图 &nbsp;·&nbsp; <b>N</b> 昼夜 &nbsp;·&nbsp; <b>M</b> 音乐 &nbsp;·&nbsp; <b>V</b> 视角
+        </div>
+        <div class="keys-touch">
+          点击屏幕任意处，旅行者就走过去<br>
+          屏幕按钮：RUN 奔跑开关（左下）· VIEW / MAP / NIGHT / MUSIC（右上）
+        </div>
+
+        <button id="play" class="start-btn">
+          <span class="fill"></span><span class="txt">▶&nbsp;&nbsp;PLAY · 开始游戏</span>
+        </button>
+          <button id="new" class="start-btn secondary">
+            <span class="fill"></span><span class="txt">NEW · 回到起点</span>
+          </button>
+      </div>
+    </div>
+
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>
