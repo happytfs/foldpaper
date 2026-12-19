@@ -28,6 +28,7 @@ import { createPuzzles } from './game/puzzles.js';
 import { createGuide } from './game/guide.js';
 import { createHomeward } from './game/homeward.js';
 import { createQuest } from './game/quest.js';
+import './ui/landing-fx.js'; // 素材动物散步 / 鸟飞 / 落叶（登录页氛围层，自启动自停止）
 import { getItem } from './core/storage.js';
 // Allocation-free two-dimensional length.
 const hypot2 = (a, b) => Math.sqrt(a * a + b * b);
@@ -35,13 +36,6 @@ const hypot2 = (a, b) => Math.sqrt(a * a + b * b);
 const params = new URLSearchParams(location.search);
 const seedParam = parseInt(params.get('seed') ?? '', 10);
 const seed = Number.isFinite(seedParam) ? seedParam : CONFIG.DEFAULT_SEED;
-function autoQuality() {
-  // Auto tier: estimate rendered pixels (CSS area x clamped DPR). A 4K-class PC lands on med/low,
-  // phones (small CSS area) stay high - matches the observed "PC slow, phone smooth" split.
-  const dpr = Math.min(window.devicePixelRatio || 1, 2);
-  const mp = (window.innerWidth * dpr) * (window.innerHeight * dpr) / 1e6;
-  return mp > 12 ? 'low' : mp > 6 ? 'med' : 'high';
-}
 const muted = params.get('mute') === '1';
 const showHint = params.get('hint') !== '0';
 
@@ -134,6 +128,7 @@ async function boot(quality, { resume = false, onProgress, resetPuzzle = false }
     world.update(dt, p, traveller.moveDir);
     puzzles.update(dt, p);
     if (guide) guide.update(dt);
+    if (state.quest) state.quest.update(dt, p); // batch 4: star pickup / camel touch / dialog flow need the position
     if (state.homeward) state.homeward.update(dt); // AFTER traveller.update: owns position.y during the whirl
     views.update(dt);
     follow.update(dt, traveller);
@@ -193,13 +188,13 @@ async function boot(quality, { resume = false, onProgress, resetPuzzle = false }
   const [sx, sz] = spiralFind(saved ? saved.x : 0, saved ? saved.z : 0);
   traveller.teleport(sx, sz, saved ? saved.dx : 0, saved ? saved.dz : -1);
   controls.clearTarget();
-  puzzles.setup(sx, sz, world); // place prologue crystals once the spawn point is known
-  // 任务系统雏形（第三批）：任务栏 + 材料屋（旗+门框标识 + 靠近提示）+ 地图黄色问号
-  state.quest = createQuest({ scene, world, progress, guide, materials, spawn: { x: sx, z: sz } });
+  puzzles.setup(0, 0, world); // 序章圆心/水晶恒定世界原点（CONTINUE 恢复点只影响 traveller 位置）
+  // 谜题任务链（第四批）：12 任务状态机 + 村民对话框 + 交付 + 星星夜拾 + 镜头演出
+  state.quest = createQuest({ scene, world, progress, guide, materials, animals, daynight, follow, spawn: { x: 0, z: 0 } });
   state.quest.setup();
   if (typeof window !== 'undefined') window.__ptQuest = state.quest;
-  // 回到出生点（H / 屏幕按钮）：纸圈龙卷风 + 渐黑转场，落定即存档
-  state.homeward = createHomeward({ scene, traveller, follow, lights, spawn: { x: sx, z: sz }, progress, modalGate: game.modal });
+  // 回到出生点（H / 屏幕按钮）：纸圈龙卷风 + 渐黑转场，落定即存档——落点恒为世界原点
+  state.homeward = createHomeward({ scene, traveller, follow, lights, spawn: { x: 0, z: 0 }, progress, modalGate: game.modal });
   update(0);
   follow.snap(traveller);
   _right.setFromMatrixColumn(follow.camera.matrixWorld, 0);
@@ -224,7 +219,17 @@ async function boot(quality, { resume = false, onProgress, resetPuzzle = false }
 const landing = document.getElementById('landing');
 const qBtns = Array.from(document.querySelectorAll('#landing .q-btn'));
 const urlQuality = params.get('quality');
-const preset = urlQuality && QUALITY[urlQuality] ? urlQuality : 'auto';
+// 默认档位（user 2026-12-19）：仅低/中/高三档，默认「中」；集成显卡的主机默认「低」。
+function integratedGPU() {
+  try {
+    const gl = document.createElement('canvas').getContext('webgl') || document.createElement('canvas').getContext('experimental-webgl');
+    if (!gl) return true;
+    const dbg = gl.getExtension('WEBGL_debug_renderer_info');
+    const r = dbg ? String(gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) || '').toLowerCase() : '';
+    return /intel|uhd|iris|hd graphics|apple gpu|adreno [1-5]|mali|videocore/.test(r);
+  } catch { return true; }
+}
+const preset = urlQuality && QUALITY[urlQuality] ? urlQuality : (integratedGPU() ? 'low' : 'med');
 for (const b of qBtns) b.classList.toggle('on', b.dataset.q === preset);
 for (const b of qBtns) {
   b.addEventListener('click', () => {
@@ -245,21 +250,21 @@ const savedSpot = (() => {
   } catch { return null; }
 })();
 
-// Two entries: PLAY/CONTINUE resumes from the last saved spot; NEW restarts at the origin
-// (exploration/collect progress kept - only the traveller returns home).
-const playBtn = document.getElementById('play');
+// Two buttons (user 2026-12-19): NEW · 新故事 on top (always shown; resets the prologue and
+// walks him home, exploration kept), CONTINUE · 继续游戏 below (only with a save — resumes
+// from the last spot). The in-game HOME whirl returns to spawn, so no third entry is needed.
 const newBtn = document.getElementById('new');
+const playBtn = document.getElementById('play');
 const startBtns = [
-  { el: playBtn, resume: !!savedSpot },
   { el: newBtn, resume: false },
+  { el: playBtn, resume: !!savedSpot },
 ];
-if (savedSpot) playBtn.querySelector('.txt').textContent = '\u25B6\u00A0\u00A0PLAY · 继续旅程';
-else newBtn.classList.add('hidden');
+if (savedSpot) playBtn.querySelector('.txt').textContent = '\u25B6\u00A0\u00A0CONTINUE · 继续游戏';
+else playBtn.classList.add('hidden');
 
 // The progress bar is a performance, not a report: it drifts toward 92% so the player sees
 // things happening while the assets load, and snaps to 100% the moment the book is bound.
 function launch(btn, resume) {
-  for (const s of startBtns) if (s.el !== btn) s.el.classList.add('hidden');
   const fill = btn.querySelector('.fill');
   const txt = btn.querySelector('.txt');
   btn.classList.add('loading');
@@ -279,7 +284,7 @@ function launch(btn, resume) {
     }, 100);
 
     const qualitySel = qBtns.find((b) => b.classList.contains('on'));
-    const chosen = qualitySel && qualitySel.dataset.q !== 'auto' ? qualitySel.dataset.q : autoQuality();
+    const chosen = qualitySel ? qualitySel.dataset.q : preset;
 
     boot(chosen, { resume, onProgress: (f) => { realFrac = f; }, resetPuzzle: !resume })
     .then(() => {
@@ -298,7 +303,7 @@ function launch(btn, resume) {
       btn.classList.remove('loading');
       btn.disabled = false;
       fill.style.width = '0%';
-      txt.textContent = s.resume ? '▶\u00A0\u00A0PLAY · 继续旅程' : '▶\u00A0\u00A0PLAY · 开始游戏';
+      txt.textContent = resume ? '▶\u00A0\u00A0CONTINUE · 继续游戏' : '▶\u00A0\u00A0NEW · 新故事';
       landing.classList.remove('launching');
     });
 }

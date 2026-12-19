@@ -521,9 +521,15 @@ export function createAnimals({ scene, renderer, world, traveller, daynight, ass
     let sl = null;
     for (let i = 0; i < N; i++) if (!slots[i].live) { sl = slots[i]; break; }
     if (!sl) return null;
-    sl.live = true; sl.spec = spec; sl.sp = spec.sp; sl.set = spec.set; sl.mode = spec.mode; sl.s = 0; sl.stale = false;
+    sl.live = true; sl.spec = spec; sl.sp = spec.sp; sl.set = spec.set; sl.mode = spec.mode; sl.s = 0; sl
     sl.comp = false; sl.leave = false; sl.nap = 0; sl.wake = 0; sl.bio = 0; sl.unset = 0; sl.fy = 0;
     reset(sl);
+    // quest-house exclusion (user 2026-12-18): no cats / dogs placed near the material house door
+    if (avoidPt && (spec.id === 'cat' || spec.id === 'dog') &&
+        Math.hypot((spec.x || 0) - avoidPt.x, (spec.z || 0) - avoidPt.z) < (avoidPt.r || 1)) {
+      release(sl); // recycle at once — the rule retries other candidates / cells
+      return null;
+    }
     byKey.set(spec.key, sl);
     spawned++;
     return sl;
@@ -698,6 +704,7 @@ export function createAnimals({ scene, renderer, world, traveller, daynight, ass
 
   // ---- the companion (round 3): ONE cat adopts the traveller ---------------------------------------------------------
   let comp = null; // its slot
+  let avoidPt = null; // { x, z, r } — pets (cat / dog) are never placed inside (quest house door)
   let compWait = (C.companion && C.companion.after) || 5; // seconds until it may appear
   let compSearch = 0; // seconds spent waiting for a cat of the place to notice him
   let compSeen = -1; // clock at the first adoption
@@ -1073,6 +1080,27 @@ export function createAnimals({ scene, renderer, world, traveller, daynight, ass
     },
     /** Slots in use / drawn right now / walking with the traveller / ever spawned. */
     stats() { return { loaded, pool: N, live, shown, followers, spawned, cells: cache.size, art: artNames.length, companion: comp !== null, companionAt: compSeen, companionLeft: compLeft }; },
+    /** Set a no-pets zone (batch 3: the quest house door): { x, z, r } or null. Cats / dogs are never placed inside,
+     *  and any already placed there are recycled at once. */
+    setAvoidPoint(p) {
+      avoidPt = p;
+      if (p) for (const sl of slots) {
+        if (sl.live && (sl.spec.id === 'cat' || sl.spec.id === 'dog') &&
+            Math.hypot(sl.x - p.x, sl.z - p.z) < (p.r || 1)) release(sl);
+      }
+    },
+    /** Send home every FOLLOWING pet matching match(id, art) (batch 4 quest delivery): returns how many. */
+    sendFollowersHome(match) {
+      let n = 0;
+      for (let i = 0; i < N; i++) {
+        const sl = slots[i];
+        if (!sl.live || sl.st !== ST_FOLLOW) continue;
+        if (match && !match(sl.spec.id, sl.set && sl.set.art)) continue;
+        endFollow(sl);
+        n++;
+      }
+      return n;
+    },
     /** debug/testing (v7): live ground & perch pets (cats, dogs) with position and follow state. */
     pets() { const out = []; for (let i = 0; i < N; i++) { const sl = slots[i]; if (sl.live && sl.sp && sl.sp.b === 'pet' && sl.s > 0 && (sl.mode === MODE_GROUND || sl.mode === MODE_PERCH)) out.push({ x: +sl.x.toFixed(2), z: +sl.z.toFixed(2), st: ST_NAMES[sl.st], dwell: +(sl.dwell || 0).toFixed(1), cool: +sl.cool.toFixed(1), sleep: sl.st === ST_IDLE && sl.idle === sl.set.sleep, perch: sl.mode === MODE_PERCH }); } return out; },
     /** Debug: every live animal: { id, art, x, y, z, state, pose, shown, mode, home }. Allocates. */

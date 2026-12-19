@@ -25,6 +25,8 @@ export function createFollowCamera({ aspect = 16 / 9 } = {}) {
   let pose = { ...C };
   const target = new THREE.Vector3(); // smoothed look-at point
   const targetVel = new THREE.Vector3(); // spring velocity of the look-at point
+  const cinTarget = new THREE.Vector3(); // batch 4: cinematic look-at point (quest cutscene)
+  let cinematic = false;
   const focusPoint = new THREE.Vector3(); // what must be sharp (the traveller chest)
   const _want = new THREE.Vector3();
   const prevGoal = new THREE.Vector3(); // goal of the previous update
@@ -153,6 +155,11 @@ export function createFollowCamera({ aspect = 16 / 9 } = {}) {
   const zDir = new THREE.Vector2(); // smoothed walking direction (x, z)
   let walkT = 0;
   let zoneLive = false; // zc valid (set by snap or the first zone step)
+  function cinWant() {
+    const su = pose.screenUp || 0;
+    _want.set(cinTarget.x, cinTarget.y + (pose.targetHeight || 0), cinTarget.z + su);
+    return _want;
+  }
   function zoneOn() {
     return ZN.enabled !== false && pose.zone !== false && pose.pitchDeg + aPitch <= 60;
   }
@@ -275,13 +282,20 @@ export function createFollowCamera({ aspect = 16 / 9 } = {}) {
     get pose() { return pose; },
     /** Pause sight assist when fn() returns true, such as while the atlas page is open. */
     setAssistGate(fn) { gate = fn || null; },
+    /** Batch 4 quest cutscene: look at a fixed world point (the villager) instead of the traveller. */
+    setCinematic(x, z) { cinTarget.set(x, 0, z); cinematic = true; },
+    clearCinematic() { cinematic = false; },
     update(dt, traveller) {
       if (dt > 0) {
         clock += dt;
         const zone = zoneOn();
         if (!zone) zoneLive = false;
-        const goal = zone ? zoneStep(traveller, dt) : wanted(traveller);
-        const omega = 2 / Math.max(0.01, zone ? ZN.smoothTime : pose.smoothTime);
+        // batch 4: cinematic mode — the spring chases a fixed world point (quest cutscene),
+        // the window/zones step aside; screenUp offset is kept so the framing stays consistent
+        const goal = cinematic
+          ? cinWant()
+          : (zone ? zoneStep(traveller, dt) : wanted(traveller));
+        const omega = 2 / Math.max(0.01, cinematic ? 1.1 : (zone ? ZN.smoothTime : pose.smoothTime));
         const e = Math.exp(-omega * dt);
         // chase the goal at the middle of the step (second-order accurate for a moving goal, so the
         // camera path does not depend on the frame rate)

@@ -12,6 +12,7 @@
 //
 // State lives in progress (puzzles.prologue) and survives despawn/rebuild cycles and reloads.
 import * as THREE from 'three';
+import { makeGlowPillar } from '../render/glow-pillar.js';
 import { bus } from '../core/events.js';
 
 const BLUEPRINT = {
@@ -35,48 +36,17 @@ const STYLE = `
     pointer-events: none; user-select: none; }
 `;
 
-function makeCrystal(materials) {
-  // floating golden crystal: octahedron with a warm self-glow, spun slowly in update()
-  // NOTE: paper() only applies emissive when BOTH emissive + emissiveIntensity are given —
-  // passing the intensity alone was a no-op (the crystal never actually glowed).
-  const m = new THREE.Mesh(
-    new THREE.OctahedronGeometry(0.36),
-    materials.paper({ color: '#ffd24a', side: THREE.DoubleSide, emissive: '#d4a017', emissiveIntensity: 0.5, vary: false })
-  );
-  return m;
-}
-
-function makeGlowPillar() {
-  // soft light shaft marking a crystal from afar. The old version was a flat rectangle with
-  // uniform alpha — additive-blended over the cream page it read as a hard WHITE BAR (user report).
-  // This one paints a vertical+horizontal alpha falloff into a canvas texture: warm core, soft
-  // edges, fading to nothing at both ends — reads as light, not as a printed stripe.
-  const c = document.createElement('canvas');
-  c.width = 64; c.height = 128;
-  const ctx = c.getContext('2d');
-  const img = ctx.createImageData(64, 128);
-  for (let y = 0; y < 128; y++) {
-    const v = y / 127;                                        // 0 = bottom, 1 = top
-    const vert = Math.pow(Math.max(0, 1 - Math.abs(v - 0.32) / 0.72), 1.5); // peak under the middle, fades both ends
-    for (let x = 0; x < 64; x++) {
-      const u = (x / 63) * 2 - 1;                             // -1..1 across the plane
-      const horiz = Math.max(0, 1 - u * u);                   // soft side falloff (no hard edge)
-      const a = Math.max(0, Math.min(1, vert * horiz * 0.72));
-      const i = (y * 64 + x) * 4;
-      img.data[i] = 255; img.data[i + 1] = 214; img.data[i + 2] = 138;  // warm gold
-      img.data[i + 3] = Math.round(a * 255);
-    }
+  function makeCrystal(materials) {
+    // floating golden crystal: octahedron with a warm self-glow, spun slowly in update()
+    // NOTE: paper() only applies emissive when BOTH emissive + emissiveIntensity are given —
+    // passing the intensity alone was a no-op (the crystal never actually glowed).
+    const m = new THREE.Mesh(
+      new THREE.OctahedronGeometry(0.36),
+      materials.paper({ color: '#ffd24a', side: THREE.DoubleSide, emissive: '#d4a017', emissiveIntensity: 0.5, vary: false })
+    );
+    return m;
   }
-  ctx.putImageData(img, 0, 0);
-  const tex = new THREE.CanvasTexture(c);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  const m = new THREE.Mesh(
-    new THREE.PlaneGeometry(0.34, 2.3),
-    new THREE.MeshBasicMaterial({ map: tex, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide })
-  );
-  m.position.y = 1.15;
-  return m;
-}
+  // makeGlowPillar moved to src/render/glow-pillar.js (shared with the quest house marker)
 
 export function createPuzzles({ seed, progress, scene, materials } = {}) {
   const style = document.createElement('style');
@@ -148,43 +118,51 @@ export function createPuzzles({ seed, progress, scene, materials } = {}) {
     resetChapter: () => resetChapter(),
     outOfBounds: (x, z) => outOfBounds(x, z),
   };
+  /** NEW · 回到起点：重置序章（水晶重放、空气墙恢复），探索/收集记录保留。
+   *  独立函数：debug 钩子与 api 双引用（钩子早于 api 对象创建，标识符必须可解析）。 */
+  function resetChapter() {
+    keysTaken = [];
+    lifted = false;
+    solved = false;
+    wallHintPrevIn = false; // NEW 重置后第一次撞墙也要有提示
+    wallHintAt = -1e9;
+    for (const m of keyMeshes.slice()) { if (m.parent) m.parent.remove(m); }
+    keyMeshes.length = 0;
+    for (const s of pillars.slice()) { if (s.parent) s.parent.remove(s); }
+    pillars.length = 0;
+    if (placed) placeKeys(spawn.x, spawn.z);
+    persist();
+  }
+
+  /** Place the un-collected crystals (+ light shafts) at their blueprint spots around (sx, sz). */
+  function placeKeys(sx, sz) {
+    for (let i = 0; i < BLUEPRINT.keys.length; i++) {
+      const id = BLUEPRINT.id + 'key' + i;
+      if (keysTaken.includes(id)) continue;
+      const [ox, oz] = BLUEPRINT.keys[i].at;
+      const [px, pz0] = findOpen(sx + ox, sz + oz);
+      const crystal = makeCrystal(materials);
+      crystal.position.set(px, 0.55, pz0);
+      group.add(crystal);
+      keyMeshes.push(crystal);
+      const shaft = makeGlowPillar();
+      shaft.position.set(px, 0, pz0);
+      group.add(shaft);
+      pillars.push(shaft);
+    }
+  }
+
   return {
     id: BLUEPRINT.id,
     attachMusic(m) { musicRef = m; },
-    /** NEW · 回到起点：重置序章（水晶重放、空气墙恢复），探索/收集记录保留。 */
-    resetChapter() {
-      keysTaken = [];
-      lifted = false;
-      solved = false;
-      wallHintPrevIn = false; // NEW 重置后第一次撞墙也要有提示
-      wallHintAt = -1e9;
-      for (const m of keyMeshes.slice()) { if (m.parent) m.parent.remove(m); }
-      keyMeshes.length = 0;
-      for (const s of pillars.slice()) { if (s.parent) s.parent.remove(s); }
-      pillars.length = 0;
-      if (placed) placeKeys(spawn.x, spawn.z);
-      persist();
-    },
+    resetChapter,
     /** Called once the spawn point is known (after teleport): place crystals, bind world. */
     setup(sx, sz, world) {
       if (placed) return;
       placed = true;
       spawn = { x: sx, z: sz };
       worldRef = world;
-      for (let i = 0; i < BLUEPRINT.keys.length; i++) {
-        const id = BLUEPRINT.id + 'key' + i;
-        if (keysTaken.includes(id)) continue;
-        const [ox, oz] = BLUEPRINT.keys[i].at;
-        const [px, pz0] = findOpen(sx + ox, sz + oz);
-        const crystal = makeCrystal(materials);
-        crystal.position.set(px, 0.55, pz0);
-        group.add(crystal);
-        keyMeshes.push(crystal);
-        const shaft = makeGlowPillar();
-        shaft.position.set(px, 0, pz0);
-        group.add(shaft);
-        pillars.push(shaft);
-      }
+      placeKeys(sx, sz);
     },
     update(dt, p) {
       const t = performance.now() / 1000;

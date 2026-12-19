@@ -270,17 +270,46 @@ export function createControls({ domElement, camera, traveller }) {
     // 3 units past the tap, so parking by the pond / walking to a spot was always off. The edge
     // problem it treated is handled by the camera instead (v5 zone clamp + v6.1 portrait lead
     // centring keep him in the middle third, so taps reach 1.5-2.4 units on their own).
-    // a click on water / inside a blocker walks to the nearest standable point on the way there
+    // a click on water / inside a blocker walks to the nearest standable point to the CLICK
+    // (scanning back from the tap, not from him): the old player-side scan landed the fallback
+    // right at his feet when he stood against a blocker, so the walk was a no-op and portrait
+    // edge taps felt permanently stuck (user 2026-12-19).
     if (!canStand(x, z)) {
       const px = traveller.position.x;
       const pz = traveller.position.z;
       const d = hypot2(px - x, pz - z);
-      const n = Math.min(60, Math.floor(d / 0.08));
-      for (let i = 1; i <= n; i++) {
-        const k = (i * 0.08) / d;
-        const qx = x + (px - x) * k;
-        const qz = z + (pz - z) * k;
-        if (canStand(qx, qz)) { x = qx; z = qz; break; }
+      if (d > 1e-4) {
+        const n = Math.min(60, Math.floor(d / 0.08));
+        let bx = null; let bz = null;
+        for (let i = n; i >= 1; i--) { // nearest standable point TO THE TAP (far side of the blocker)
+          const k = (i * 0.08) / d;
+          const qx = x + (px - x) * k;
+          const qz = z + (pz - z) * k;
+          if (canStand(qx, qz)) { bx = qx; bz = qz; break; }
+        }
+        // Portrait edge taps often land deep inside a blocker cluster (narrow view): when the ray
+        // is walled in all along, or the fallback is a no-op, spiral around the TAP for the
+        // nearest standable spot — he walks AROUND the blocker instead of standing still
+        // (canStand already includes the prologue air wall, so out-of-bounds never wins).
+        if (bx === null || Math.hypot(bx - px, bz - pz) < 0.3) {
+          spiral:
+          for (let rr = 0.5; rr <= 3.0; rr += 0.5) {
+            for (let i = 0; i < 12; i++) {
+              const a = (i / 12) * Math.PI * 2;
+              const sx2 = x + Math.cos(a) * rr; const sz2 = z + Math.sin(a) * rr;
+              if (canStand(sx2, sz2)) { bx = sx2; bz = sz2; break spiral; }
+            }
+          }
+        }
+        if (bx === null) { // last resort: nearest standable point TO HIM
+          for (let i = 1; i <= n; i++) {
+            const k = (i * 0.08) / d;
+            const qx = x + (px - x) * k;
+            const qz = z + (pz - z) * k;
+            if (canStand(qx, qz)) { bx = qx; bz = qz; break; }
+          }
+        }
+        if (bx !== null) { x = bx; z = bz; }
       }
     }
     if (!target) target = { x, z }; else { target.x = x; target.z = z; }
