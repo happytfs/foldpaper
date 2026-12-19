@@ -68,11 +68,14 @@ document.addEventListener('visibilitychange', () => {
 });
 if (typeof window !== 'undefined') window.__ptAudio = audio; // debug hook
 
-async function boot(quality, { resume = false, onProgress, resetPuzzle = false } = {}) {
+async function boot(quality, { resume = false, onProgress, resetPuzzle = false, resetAll = false } = {}) {
   state.quality = quality;
   // One shared progress instance: the landing page (continue/restore) and the game systems
   // (explore/scraps/lanterns) must read and write the very same in-memory save.
   const progress = createProgress({ seed });
+  // NEW · 真正的新故事：清空整份存档（探索足迹 / 已拾取材料 / 灯 / 委托 / 谜题 / 玩家位置）。
+  // 必须在 createPuzzles / createQuest 读档之前执行，否则它们会把旧记录读回内存。
+  if (resetAll) progress.reset();
   const canvas = document.getElementById('atlas');
   const hint = document.getElementById('hint');
 
@@ -279,9 +282,10 @@ const savedSpot = (() => {
   } catch { return null; }
 })();
 
-// Two buttons (user 2026-12-19): NEW · 新故事 on top (always shown; resets the prologue and
-// walks him home, exploration kept), CONTINUE · 继续游戏 below (only with a save — resumes
-// from the last spot). The in-game HOME whirl returns to spawn, so no third entry is needed.
+// Two buttons (user 2026-12-19/20): NEW · 新故事 on top (always shown; starts a genuinely fresh
+// game — clears the whole save: exploration, materials, lamps, quests, puzzle and position),
+// CONTINUE · 继续游戏 below (only with a save — resumes from the last spot).
+// The in-game HOME whirl returns to spawn, so no third entry is needed.
 const newBtn = document.getElementById('new');
 const playBtn = document.getElementById('play');
 const startBtns = [
@@ -317,7 +321,7 @@ function launch(btn, resume) {
     const qualitySel = qBtns.find((b) => b.classList.contains('on'));
     const chosen = qualitySel ? qualitySel.dataset.q : preset;
 
-    boot(chosen, { resume, onProgress: (f) => { realFrac = f; }, resetPuzzle: !resume })
+    boot(chosen, { resume, onProgress: (f) => { realFrac = f; }, resetPuzzle: !resume, resetAll: !resume })
     .then(() => {
       clearInterval(timer);
       fill.style.width = '100%';

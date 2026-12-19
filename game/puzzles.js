@@ -122,7 +122,8 @@ export function createPuzzles({ seed, progress, scene, materials } = {}) {
     resetChapter: () => resetChapter(),
     outOfBounds: (x, z) => outOfBounds(x, z),
   };
-  /** NEW · 回到起点：重置序章（水晶重放、空气墙恢复），探索/收集记录保留。
+  /** NEW · 回到起点：重置序章（水晶重放、空气墙恢复）。
+   *  探索/材料的整份存档另由 boot 的 resetAll 清空；此函数只负责谜题层。
    *  独立函数：debug 钩子与 api 双引用（钩子早于 api 对象创建，标识符必须可解析）。 */
   function resetChapter() {
     keysTaken = [];
