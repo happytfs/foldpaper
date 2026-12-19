@@ -119,6 +119,8 @@ export function createAtlasMap(ctx) {
   const offs = [
     bus.on('game:explore', () => { cellsDirty = true; mapDirty = true; pageDirty = true; }),
     bus.on('game:collect', () => { pageDirty = true; }),
+    // materials handed in at the quest house: the legend's held counts drop (bug 2026-12-19)
+    bus.on('game:spend', () => { pageDirty = true; }),
     bus.on('game:lantern', (e) => { if (e && e.key !== undefined) lamps.set(e.key, [e.x / TILE_SIZE, e.z / TILE_SIZE]); mapDirty = true; pageDirty = true; }),
     bus.on('game:reset', () => { lamps.clear(); cellsDirty = true; mapDirty = true; pageDirty = true; }),
     bus.on('resize', () => { pageDirty = true; mapDirty = true; }),

@@ -12,6 +12,9 @@ export const state = {
   // Fishing (and future focus modes) hold this: controls ignores keys / taps and clears the click
   // target, so the traveller stands still until the mode releases the lock.
   inputLock: false,
+  // Quest cutscene focus: while the camera flies to a distant landmark, the pop-up book
+  // streams/rises tiles around this point instead of the (stationary) traveller. null in normal play.
+  worldFocus: null,
   traveller: { x: 0, y: 0, z: 0, dirX: 0, dirZ: -1, speed: 0 },
   // Audio listener = traveller position on the page + the camera's screen-right direction on XZ.
   listener: { x: 0, z: 0, rightX: 1, rightZ: 0 },

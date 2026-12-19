@@ -35,6 +35,16 @@ const STYLE = `
     color: #8a6a3a; margin-bottom: 5px; }
   #quest-bar .q-title { font: 600 14px/1.35 Georgia, 'STSong', serif; }
   #quest-bar .q-progress { margin-top: 4px; font: 600 13px/1 Georgia, 'Times New Roman', serif; color: #c98a1e; }
+  /* 引导提示语（水晶集齐→婆婆有话要说）：与谜题 toast 同款暖纸风格 */
+  #quest-bar .q-cap { transition: opacity 0.35s ease; }
+  #quest-cue { position: fixed; left: 50%; top: 15%; transform: translateX(-50%); z-index: 40;
+    font: 600 15px/1.3 Georgia, 'STSong', serif; letter-spacing: 0.08em; text-align: center;
+    color: #fff3d8; background: rgba(58, 42, 24, 0.82); padding: 11px 24px; border-radius: 5px;
+    text-shadow: 0 1px 4px rgba(0, 0, 0, 0.5); opacity: 0; transition: opacity 0.5s ease;
+    pointer-events: none; user-select: none; max-width: 82vw; }
+  @media (orientation: portrait), (max-width: 700px) {
+    #quest-cue { font-size: 13px; top: 12%; padding: 9px 16px; }
+  }
   /* 竖屏 / 窄视口：三档质量一行放得下（user 2026-12-19） */
   @media (orientation: portrait), (max-width: 700px) {
     #quest-bar { width: 106px; top: 13%; padding: 7px 10px; background: rgba(255, 240, 214, 0.6); }
@@ -204,6 +214,18 @@ export function createQuest({ scene, world, progress, guide, materials, animals,
   const qProg = bar.querySelector('.q-progress');
   bus.on('map:visibility', (e) => bar.classList.toggle('hidden', !!(e && e.open)));
 
+  // 引导提示语元素（水晶集齐→婆婆似乎有话要说）
+  const cueEl = document.createElement('div');
+  cueEl.id = 'quest-cue';
+  document.body.appendChild(cueEl);
+  function showCue(text, ms = 2200) {
+    cueEl.textContent = text;
+    cueEl.style.opacity = '1';
+    clearTimeout(showCue._h);
+    showCue._h = setTimeout(() => { cueEl.style.opacity = '0'; }, ms);
+  }
+  function hideCue() { cueEl.style.opacity = '0'; clearTimeout(showCue._h); }
+
   // ---- villager dialog DOM (batch 4) -------------------------------------------------------------
   const dialog = document.createElement('div');
   dialog.id = 'quest-dialog';
@@ -308,6 +330,10 @@ export function createQuest({ scene, world, progress, guide, materials, animals,
   }
 
   // ---- task state ---------------------------------------------------------------------------------
+  // Three guided stages precede / open the twelve-task chain (user 2026-12-19):
+  //   'keys'   — prologue: collect five crystal keys to break the fog (air wall, owned by puzzles.js)
+  //   'granny' — find the material collector (villager); walking to her triggers the star quest
+  //   'quest'  — the twelve-task chain; idx 0 (star) is auto-accepted, the rest are offered manually
   const saved = progress.getTask('quests_v2') || {};
   let idx = saved.idx ?? 0;                    // current quest index (0 = the star tutorial)
   let accepted = !!saved.accepted;             // current quest accepted (progress being tracked)
@@ -315,24 +341,37 @@ export function createQuest({ scene, world, progress, guide, materials, animals,
   let deliveries = saved.deliveries || {};     // per bring-quest id: animals already handed in
   let camelTouched = saved.camelTouched || []; // "x,z" keys of camels already touched
   let cooldownUntil = saved.cooldownUntil || 0;
-  let tutorLaunched = false;                   // the star cutscene runs once per boot
+  let stage = saved.stage;                     // 'keys' | 'granny' | 'quest'
+  if (stage !== 'keys' && stage !== 'granny' && stage !== 'quest') {
+    // legacy saves (no stage yet): infer from the puzzle + quest state
+    const pro = progress.getPuzzle('prologue') || {};
+    stage = (idx > 0 || accepted) ? 'quest' : ((pro.solved || pro.lifted) ? 'granny' : 'keys');
+  }
+  let tutorLaunched = false;                   // the cutscene runs once per boot
   let dialogMode = null;                       // 'offer' | 'declined' | 'ongoing' | 'deliver'
   const sum = () => progress.summary();
+  const keyCount = () => {
+    const pro = progress.getPuzzle('prologue') || {};
+    return Array.isArray(pro.keys) ? pro.keys.length : 0;
+  };
 
   function persist() {
     progress.setTask('quests_v2', {
-      idx, accepted, baseCounts, deliveries,
+      stage, idx, accepted, baseCounts, deliveries,
       camelTouched: camelTouched.slice(0, 40), cooldownUntil,
     });
     progress.save();
   }
 
-  /** Live progress of the current quest → { cur, need, done } */
+  /** Live progress of the current quest → { cur, need, done }.
+   *  Material-type quests read the player's HELD count (collected - handed in), which is the
+   *  very same number the atlas legend prints — so the quest bar and the map stay in lockstep.
+   *  Delivering a quest spends those materials (see deliverCurrent), so the map total drops. */
   function progressOf(def) {
     if (def.type === 'star') return { cur: Math.min(sum().scraps.star || 0, def.need), need: def.need };
-    if (def.type === 'scrap') return { cur: (sum().scraps[def.kind] || 0) - (baseCounts[def.kind] || 0), need: def.need };
+    if (def.type === 'scrap') return { cur: Math.min(sum().scraps[def.kind] || 0, def.need), need: def.need };
     if (def.type === 'explored') return { cur: sum().cells - (baseCounts.cells || 0), need: def.need };
-    if (def.type === 'fish') return { cur: (sum().scraps.fish || 0) - (baseCounts.fish || 0), need: def.need };
+    if (def.type === 'fish') return { cur: Math.min(sum().scraps.fish || 0, def.need), need: def.need };
     if (def.type === 'lantern') return { cur: sum().lanterns - (baseCounts.lanterns || 0), need: def.need };
     if (def.type === 'bring') return { cur: deliveries[def.id] || 0, need: def.need };
     if (def.type === 'touch') return { cur: camelTouched.length, need: def.need };
@@ -388,6 +427,7 @@ export function createQuest({ scene, world, progress, guide, materials, animals,
         progress.collect(`star_${Date.now().toString(36)}_${i}`, 'star', s.x, s.z);
         s.alive = false;
         persist();
+        render(); // 拾取即刷新任务栏数量（bug fix：原先只在接取/交付时 render，途中数量不更新）
       }
     }
   }
@@ -405,6 +445,27 @@ export function createQuest({ scene, world, progress, guide, materials, animals,
     if (cine) { state.inputLock = false; if (followRef) followRef.clearCinematic(); }
     render();
   }
+  /** 引导任务二完成：玩家走到婆婆身边 → 随即接到引导任务三（星星任务，强制接取）。 */
+  function beginStarQuest() {
+    stage = 'quest';
+    idx = 0;
+    accepted = false;
+    baseCounts = {};
+    acceptCurrent(); // 自动接取星星任务（forced），内部会 persist + render
+    // 婆婆说出星星任务台词，只有一个「好的，我去找」按钮；之后的任务都要手动接取
+    const def = QUESTS[0];
+    say(def.villagerSay);
+    dTitle.textContent = '';
+    dTitle.style.display = 'none';
+    dBtns.innerHTML = '';
+    const acc = document.createElement('button');
+    acc.className = 'qd-btn'; acc.textContent = '好的，我去找';
+    acc.addEventListener('click', () => hideDialog());
+    dBtns.appendChild(acc);
+    dBtns.style.display = '';
+    dialog.classList.remove('hidden');
+    dialogMode = 'ongoing'; // ongoing 态：镜头/靠近逻辑不会立刻把它替换成别的对话框
+  }
   function declineCurrent() {
     const def = QUESTS[idx];
     cooldownUntil = Date.now() + DECLINE_COOLDOWN;
@@ -413,6 +474,7 @@ export function createQuest({ scene, world, progress, guide, materials, animals,
     dBtns.innerHTML = '';
     setTimeout(() => { if (dialogMode === 'declined') hideDialog(); }, 1600);
     dialogMode = 'declined';
+    render(); // 拒绝后清空任务栏（user 2026-12-20）
   }
   function deliverCurrent() {
     const def = QUESTS[idx];
@@ -427,6 +489,11 @@ export function createQuest({ scene, world, progress, guide, materials, animals,
         render();
         return;
       }
+    } else if (def.type === 'scrap' || def.type === 'fish' || def.type === 'star') {
+      // 交付材料：从持有库存扣除，地图图例（读 held 数量）随之减少。
+      // 星星任务按 did 的 need 扣；树叶/花瓣/鱼等按各自 kind 扣。
+      const kind = def.type === 'scrap' ? def.kind : def.type;
+      progress.spend(kind, def.need);
     }
     idx += 1;
     accepted = false;
@@ -481,6 +548,18 @@ export function createQuest({ scene, world, progress, guide, materials, animals,
 
   // ---- quest bar render --------------------------------------------------------------------------
   function render() {
+    if (stage === 'keys') {
+      // 引导任务一：找齐五枚水晶钥匙，破除序章迷雾（进度由 puzzles.js 的 'puzzle:key' 事件驱动刷新）
+      qTitle.textContent = '找到五个水晶钥匙破除迷雾';
+      qProg.textContent = `${Math.min(keyCount(), 5)} / 5`;
+      return;
+    }
+    if (stage === 'granny') {
+      // 引导任务二：镜头演出结束后，任务栏改为「寻找材料收集婆婆」
+      qTitle.textContent = '寻找材料收集婆婆';
+      qProg.textContent = '循着光柱去她身边';
+      return;
+    }
     if (idx >= QUESTS.length) {
       qTitle.textContent = '十二段故事都已收集';
       qProg.textContent = '这本书，如今是你的了 ✓';
@@ -488,8 +567,10 @@ export function createQuest({ scene, world, progress, guide, materials, animals,
     }
     const def = QUESTS[idx];
     if (!accepted) {
-      qTitle.textContent = '完成序章后，新的委托将会到来';
-      qProg.textContent = idx === 0 ? '去找收集屋的婆婆' : '回到收集屋的婆婆身边';
+      // 拒绝任务 / 完成当前任务后：清空任务栏内容（user 2026-12-20）。
+      // 下次靠近婆婆重新接取任务时，acceptCurrent() → render() 会重新填上任务内容。
+      qTitle.textContent = '';
+      qProg.textContent = '';
       return;
     }
     const p = progressOf(def);
@@ -497,29 +578,43 @@ export function createQuest({ scene, world, progress, guide, materials, animals,
     qProg.textContent = def.type === 'bring' ? `${p.cur} / ${p.need}（带来后到村民处交付）` : `${Math.min(p.cur, p.need)} / ${p.need}`;
   }
 
-  // ---- cinematic tutorial (forced star quest) ----------------------------------------------------
+  // ---- cinematic: five keys done → fly to the material collector → cut back ----------------------
+  // 水晶集齐后：镜头飞向收集材料的婆婆，书页瓦片随焦点在她周围立起（state.worldFocus）；
+  // 随后镜头切回主角、瓦片焦点复位，任务栏改为「寻找材料收集婆婆」。此时**不弹对话框**——
+  // 玩家必须自己走到婆婆身边，才完成引导二并触发星星任务（引导三）。
   const followRef = follow || null;
+  const CUE_DELAY = 2000;  // 集齐水晶后先等上一个提示（谜题 toast 2400ms + 淡出）消失，再弹新提示（user 2026-12-20）
+  const CUE_MS = 2200;     // 提示语「材料收集婆婆似乎有话要对我说」完整停留时长
+  const VIEW_MS = 800;     // 提示显示完整后再停留一会，确保玩家看清才开始转移镜头（user 2026-12-20）
+  const FLY_MS = 2400;     // 镜头飞向婆婆 + 瓦片立起的时长
+  const HOLD_MS = 3200;    // 演出结束、切回主角后停留（这段时间锁定输入，避免误操作）
   function launchTutorial() {
     if (tutorLaunched || !house) return;
     tutorLaunched = true;
+    // 阶段仍是 keys：任务栏此刻显示「找到五个水晶钥匙破除迷雾」直到演出结束
     state.inputLock = true;
     dialogCine = true;
-    if (followRef) followRef.setCinematic(house.door.x, house.door.z);
+    // 先等上一个提示完全消失，再提示一句；提示停留并看清后，才转移视角到婆婆（user 2026-12-20）
     setTimeout(() => {
-      const def = QUESTS[0];
-      say(def.villagerSay);
-      dTitle.textContent = '';
-      dTitle.style.display = 'none';
-      dBtns.innerHTML = '';
-      const acc = document.createElement('button');
-      acc.className = 'qd-btn'; acc.textContent = '好的，我去找';
-      acc.addEventListener('click', () => acceptCurrent());
-      dBtns.appendChild(acc);
-      dBtns.style.display = '';
-      dialog.classList.remove('hidden');
-      dialogMode = 'offer';
-    }, 2300);
-    render();
+      showCue('材料收集婆婆似乎有话要对我说', CUE_MS);
+      setTimeout(() => {
+        hideCue();
+        if (followRef) followRef.setCinematic(house.door.x, house.door.z);
+        // 让书页的流式瓦片围绕婆婆立起（main.js 会把 worldFocus 传给 world.update）
+        state.worldFocus = { x: house.door.x, z: house.door.z };
+        setTimeout(() => {
+          // 镜头切回主角所在位置，瓦片焦点跟随复位
+          if (followRef) followRef.clearCinematic();
+          state.worldFocus = null;
+          dialogCine = false;
+          stage = 'granny';
+          persist();
+          render();
+          // 短暂锁输入，让镜头平滑归位后再交还控制
+          setTimeout(() => { state.inputLock = false; }, HOLD_MS);
+        }, FLY_MS);
+      }, CUE_MS + VIEW_MS);
+    }, CUE_DELAY);
   }
 
   // ---- boot --------------------------------------------------------------------------------------
@@ -541,6 +636,19 @@ export function createQuest({ scene, world, progress, guide, materials, animals,
     // villager sway
     villager.rotation.z = Math.sin(clock * 1.15) * 0.05;
     villager.rotation.y = baseFace + Math.sin(clock * 0.7) * 0.12;
+
+    // 引导阶段一：找水晶钥匙（由 puzzles.js 管理拾取与事件）——不触发星星/村民对话
+    if (stage === 'keys') {
+      for (const s of stars) s.mesh.visible = false;
+      return;
+    }
+    // 引导阶段二：镜头切回后，玩家必须亲自走到婆婆身边才算完成
+    if (stage === 'granny') {
+      for (const s of stars) s.mesh.visible = false;
+      const nearG = house && Math.hypot(p.x - house.door.x, p.z - house.door.z) < NEAR_VILLAGER;
+      if (nearG && dialogMode !== 'ongoing') beginStarQuest();
+      return;
+    }
 
     if (idx >= QUESTS.length) return; // all twelve told: she rests
 
@@ -586,26 +694,40 @@ export function createQuest({ scene, world, progress, guide, materials, animals,
 
   // ---- quest bar render on events ----------------------------------------------------------------
   bus.on('puzzle:effect', (e) => {
-    if (e && e.id === 'prologue' && e.what === 'bounds' && !tutorLaunched) {
-      // air wall dissolved: cutscene — camera flies to the villager, the star quest is force-offered
+    if (e && e.id === 'prologue' && e.what === 'bounds' && stage === 'keys' && !tutorLaunched) {
+      // 五枚水晶集齐 / 空气墙消散：镜头飞向婆婆 → 瓦片立起 → 切回 → 转入「寻找材料收集婆婆」
       setTimeout(() => launchTutorial(), 600);
     }
   });
+  // 引导一：钥匙拾取进度实时刷新任务栏
+  bus.on('puzzle:key', (e) => {
+    if (stage === 'keys' && e && e.id === 'prologue') render();
+  });
+  // 引导三及后续：任务道具（树叶/花瓣/鱼/星星/羽毛/贝壳/雪花等）拾取后实时刷新任务栏数量。
+  // 这些道具由 scraps.js / fishing.js / quest.js 经 progress.collect() 放下，统一发 'game:collect'。
+  bus.on('game:collect', () => { if (stage === 'quest' && accepted) render(); });
+  bus.on('game:lantern', () => { if (stage === 'quest' && accepted) render(); });
+  bus.on('game:explore', () => { if (stage === 'quest' && accepted) render(); });
 
   // ---- api ---------------------------------------------------------------------------------------
   return {
     setup,
     update,
-    /** Deliver point for the map marker — while a hand-in quest is active at the house. */
+    /** Deliver point for the map marker — the golden ? on the material collector's house.
+     *  Shown for the whole quest stage (not only once a hand-in is ready): the villager is the
+     *  place to both ACCEPT and hand in tasks, so the marker must be visible while collecting
+     *  too (bug 2026-12-19: the ? was missing except when a bring-quest / completed quest was up). */
     deliverPoint() {
-      const def = QUESTS[idx];
-      if (house && accepted && (def.type === 'bring' || progressDone(def))) return { x: house.door.x, z: house.door.z };
-      return null;
+      if (stage === 'keys' || !house) return null; // don't spoil the collector during the prologue
+      if (stage === 'quest' && idx >= QUESTS.length) return null; // all told: she rests
+      return { x: house.door.x, z: house.door.z };
     },
     activeQuest() {
+      if (stage === 'keys') return { title: '找到五个水晶钥匙破除迷雾', progress: `${Math.min(keyCount(), 5)} / 5` };
+      if (stage === 'granny') return { title: '寻找材料收集婆婆', progress: '循着光柱去她身边' };
       if (idx >= QUESTS.length) return { title: '十二段故事都已收集', progress: '这本书，如今是你的了 ✓' };
       const def = QUESTS[idx];
-      if (!accepted) return { title: '完成序章后，新的委托将会到来', progress: idx === 0 ? '去找收集屋的婆婆' : '回到收集屋的婆婆身边' };
+      if (!accepted) return { title: '完成序章后，新的委托将会到来', progress: '回到收集屋的婆婆身边' };
       const p = progressOf(def);
       return { title: def.title, progress: `${Math.min(p.cur, p.need)} / ${p.need}` };
     },
@@ -615,15 +737,21 @@ export function createQuest({ scene, world, progress, guide, materials, animals,
     debugState() {
       const def = QUESTS[idx] || null;
       return {
-        idx, accepted, dialogMode, dialogOpen: dialogOpen(),
-        title: def ? def.title : null, progress: def ? progressOf(def) : null,
+        stage, keyCount: keyCount(), idx, accepted, dialogMode, dialogOpen: dialogOpen(),
+        title: stage === 'keys' ? '找到五个水晶钥匙破除迷雾' : (stage === 'granny' ? '寻找材料收集婆婆' : (def ? def.title : null)),
+        progress: stage === 'keys' ? { cur: Math.min(keyCount(), 5), need: 5 }
+          : (stage === 'granny' ? null : (def ? progressOf(def) : null)),
         cooldownUntil, tutorLaunched, deliveries: { ...deliveries },
         night: daynight ? daynight.night : false,
         stars: stars.filter((s) => s.alive).map((s) => [+s.x.toFixed(1), +s.z.toFixed(1)]),
       };
     },
-    /** Test hook: force-skip the current quest (chain traversal without real progress). */
-    debugSkip() { idx += 1; accepted = false; baseCounts = {}; persist(); render(); },
+    /** Test hook: skip the current guided stage / quest (chain traversal without real progress). */
+    debugSkip() {
+      if (stage === 'keys') { stage = 'granny'; persist(); render(); return; }
+      if (stage === 'granny') { beginStarQuest(); return; }
+      idx += 1; accepted = false; baseCounts = {}; persist(); render();
+    },
     /** Test hook: hand in the current bring-quest as if the animals were delivered. */
     debugFillDeliveries() {
       const def = QUESTS[idx];

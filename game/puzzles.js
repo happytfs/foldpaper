@@ -94,6 +94,10 @@ export function createPuzzles({ seed, progress, scene, materials } = {}) {
 
   const keyMeshes = [];   // floating crystals (visible while uncollected)
   const pillars = [];     // their light shafts
+  // Parallel arrays stay index-aligned with BLUEPRINT.keys so a pickup removes the right
+  // crystal AND records the right persistent id. (Splice-by-index on keyMeshes alone used to
+  // shift later indices and store the wrong "prologuekeyN" id.)
+  const keyIds = [];      // persistent id for each placed crystal, aligned with keyMeshes/pillars
   let spawn = { x: 0, z: 0 };
   let placed = false;
 
@@ -130,6 +134,7 @@ export function createPuzzles({ seed, progress, scene, materials } = {}) {
     keyMeshes.length = 0;
     for (const s of pillars.slice()) { if (s.parent) s.parent.remove(s); }
     pillars.length = 0;
+    keyIds.length = 0;
     if (placed) placeKeys(spawn.x, spawn.z);
     persist();
   }
@@ -145,6 +150,7 @@ export function createPuzzles({ seed, progress, scene, materials } = {}) {
       crystal.position.set(px, 0.55, pz0);
       group.add(crystal);
       keyMeshes.push(crystal);
+      keyIds.push(id); // remember the blueprint id for this crystal
       const shaft = makeGlowPillar();
       shaft.position.set(px, 0, pz0);
       group.add(shaft);
@@ -175,11 +181,15 @@ export function createPuzzles({ seed, progress, scene, materials } = {}) {
       for (let i = keyMeshes.length - 1; i >= 0; i--) {
         const m = keyMeshes[i];
         if (Math.hypot(m.position.x - p.x, m.position.z - p.z) < 1.5) {
-          scene.remove(m);
+          // Crystals + shafts are children of `group`, NOT of `scene`: removing from scene
+          // was a silent no-op, so picked-up crystals kept floating on the map (bug 2026-12-19).
+          if (m.parent) m.parent.remove(m); else scene.remove(m);
           keyMeshes.splice(i, 1);
           const shaft = pillars[i];
-          if (shaft) { scene.remove(shaft); pillars.splice(i, 1); }
-          keysTaken.push(BLUEPRINT.id + 'key' + i);
+          if (shaft) { if (shaft.parent) shaft.parent.remove(shaft); else scene.remove(shaft); pillars.splice(i, 1); }
+          const id = keyIds[i] || (BLUEPRINT.id + 'key' + i);
+          keyIds.splice(i, 1);
+          keysTaken.push(id);
           persist();
           if (musicRef && musicRef.chime) musicRef.chime('scrap');
           showToast('拾起水晶钥匙（' + keysTaken.length + '/' + BLUEPRINT.needKeys + '）');

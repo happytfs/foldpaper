@@ -42,6 +42,9 @@ const STYLE = `
   #touch-ui .tb .glyph { font-size: 17px; line-height: 1.1; font-family: Georgia, serif; }
   #touch-ui .tb .glyph svg { width: 18px; height: 18px; display: block; }
   #touch-ui .tb .label { margin-top: 1px; }
+  /* iPhone Safari has no element-fullscreen API: the FULL button switches on this immersive
+     class instead. 100dvh tracks the collapsing address bar so the canvas fills the viewport. */
+  html.pt-immersive, html.pt-immersive body { height: 100dvh !important; }
 `;
 
 // Windows-style speaker: filled body + one arc wave (on) / filled body + cross (muted)
@@ -107,11 +110,11 @@ export function createTouchUI() {
     fishBtn.style.right = 'auto'; fishBtn.style.bottom = 'auto';
   });
 
-  // latched buttons must release when the page loses focus - controls.js clears its
-  // own Shift state on blur, the button only has to drop its visual latch
+  // RUN is a latch = a persistent player intent. It stays on across focus loss / cutscenes
+  // (fishing, homeward, quest cinematics): do NOT reset it on blur/visibilitychange, or the
+  // synthetic Shift keyup would drop the run state and desync the button from his speed.
+  // Only an explicit second tap on RUN turns it off.
   const latches = [];
-  window.addEventListener('blur', () => { for (const l of latches) l.reset(); });
-  document.addEventListener('visibilitychange', () => { if (document.hidden) for (const l of latches) l.reset(); });
 
   for (const b of BUTTONS) {
     const el = document.createElement('div');
@@ -119,25 +122,42 @@ export function createTouchUI() {
     Object.assign(el.style, b.pos);
     el.innerHTML = `<div class="glyph">${b.glyph}</div><div class="label">${b.label}</div>`;
     if (b.fullscreen) {
-      // iPhone Safari has no element fullscreen (requestFullscreen is undefined): skip the button
-      if (!document.documentElement.requestFullscreen) continue;
+      // Fullscreen with a graceful iPhone Safari fallback. Safari on iPhone has no element
+      // Fullscreen API, so the button stays visible and toggles an immersive 100dvh mode
+      // (address bar collapses, canvas fills the screen) instead of silently vanishing.
+      const root = document.documentElement;
+      const req = root.requestFullscreen || root.webkitRequestFullscreen || root.msRequestFullscreen;
+      const exit = document.exitFullscreen || document.webkitExitFullscreen || document.msExitFullscreen;
+      const fullEl = () => document.fullscreenElement || document.webkitFullscreenElement || document.msFullscreenElement;
       let exitedAt = 0; // performance.now() of the last fullscreen exit
+      const immersive = () => root.classList.contains('pt-immersive');
       const sync = () => {
-        const on = !!document.fullscreenElement;
+        const on = !!fullEl() || immersive();
         el.classList.toggle('on', on);
         if (!on) exitedAt = performance.now();
       };
       el.addEventListener('click', (e) => {
         e.preventDefault();
-        if (document.fullscreenElement) {
-          document.exitFullscreen().catch(() => {});
+        if (fullEl()) {
+          if (exit) exit.call(document).catch(() => {});
+        } else if (immersive()) {
+          root.classList.remove('pt-immersive');
+          sync();
         } else if (performance.now() - exitedAt > 600) {
           // ignore stragglers right after an exit: some mobile browsers deliver a stray
           // tap while the viewport is still settling, which must not re-enter fullscreen
-          document.documentElement.requestFullscreen().catch(() => {});
+          if (req) {
+            const r = req.call(root);
+            // Safari may expose webkitRequestFullscreen but reject it on iPhone → fall back
+            if (r && typeof r.catch === 'function') r.catch(() => { root.classList.add('pt-immersive'); sync(); });
+          } else {
+            root.classList.add('pt-immersive'); // iPhone Safari: no API at all
+            sync();
+          }
         }
       });
       document.addEventListener('fullscreenchange', sync);
+      document.addEventListener('webkitfullscreenchange', sync);
     } else if (b.music) {
       const glyphEl = el.querySelector('.glyph');
       glyphEl.innerHTML = ICON_ON; // music starts on

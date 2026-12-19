@@ -338,14 +338,20 @@ export function createControls({ domElement, camera, traveller }) {
   let running = false;
   let strolling = false;
   let ctrlAlone = false;
+  // Run is a persistent player intent (touch RUN is a latch). Remember whether the current
+  // run came from the touch UI's synthetic Shift so focus loss / cutscenes keep it (user 2026-12-20).
+  let runFromLatch = false;
   const applySpeed = () => { state.speedMul = running ? (CONFIG.player.runMul ?? 1.8) : strolling ? (CONFIG.player.slowMul ?? 0.6) : 1; };
   const onModDown = (e) => {
-    if (state.inputLock) return; // fishing: no run / stroll changes while he holds the rod
-    if (e.key === 'Shift') { running = true; applySpeed(); }
+    if (state.inputLock) return; // focus mode: no run / stroll changes while input is locked
+    if (e.key === 'Shift') { running = true; runFromLatch = e.isTrusted === false; applySpeed(); }
     if (e.key === 'Control') { if (!e.repeat) ctrlAlone = true; } else ctrlAlone = false;
   };
   const onModUp = (e) => {
-    if (e.key === 'Shift') { running = false; applySpeed(); }
+    // A real Shift release (PC hold-to-run) always stops — required so a keyup lost during a
+    // cutscene never leaves him stuck running. Touch runs are latch-driven; the touch UI no
+    // longer emits a synthetic keyup on blur, so only an explicit second RUN tap reaches here.
+    if (e.key === 'Shift') { running = false; runFromLatch = false; applySpeed(); }
     if (e.key === 'Control' && ctrlAlone) { ctrlAlone = false; strolling = !strolling; applySpeed(); }
   };
   window.addEventListener('keydown', onModDown);
@@ -358,7 +364,13 @@ export function createControls({ domElement, camera, traveller }) {
     if (target) dropTarget();
   };
   const onKeyUp = (e) => { down.delete(e.code); };
-  const onBlur = () => { down.clear(); activePointer = null; running = false; ctrlAlone = false; applySpeed(); };
+  // Latch-driven run (touch RUN) is a persistent intent: keep it across focus loss / cutscenes.
+  // A real held Shift must still be released on blur, or its lost keyup would leave him stuck running.
+  const onBlur = () => {
+    down.clear(); activePointer = null; ctrlAlone = false;
+    if (!runFromLatch) running = false;
+    applySpeed();
+  };
   const onVisibility = () => { if (document.hidden) onBlur(); };
   const onPointerDown = (e) => {
     if (state.inputLock) return; // fishing: taps must not set a walk target (or print the ink mark)
@@ -413,8 +425,11 @@ export function createControls({ domElement, camera, traveller }) {
     getInput(dt) {
       lastPollTime = state.time;
       if (state.inputLock) {
-        // fishing (and future focus modes): stand still - keys, the click target and run all pause
-        down.clear(); activePointer = null; running = false; applySpeed();
+        // fishing / homeward: stand still — clear movement keys and the click target, but KEEP the
+        // run/stroll speed preference so it survives the focus mode (user 2026-12-20). Clearing
+        // `running` here used to desync the touch RUN latch (button still lit, speed already normal),
+        // forcing two taps to get back to run. Movement is already stopped by out.x/out.z = 0.
+        down.clear(); activePointer = null;
         if (target) dropTarget();
         out.x = 0; out.z = 0;
         return out;

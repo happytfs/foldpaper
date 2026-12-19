@@ -8,7 +8,10 @@
 import { bus } from '../core/events.js';
 import { getItem, setItem, removeItem } from '../core/storage.js';
 
-const blank = () => ({ cells: {}, scraps: {}, scrapCounts: {}, lanterns: {}, player: null, puzzles: {} });
+// spentCounts[kind] = materials handed in at the quest house. The atlas legend and quest
+// progress both use HELD = collected - spent, so picking up adds and delivering subtracts
+// (bug 2026-12-19: delivering never reduced the map's material counts).
+const blank = () => ({ cells: {}, scraps: {}, scrapCounts: {}, spentCounts: {}, lanterns: {}, player: null, puzzles: {} });
 
 export function createProgress({ seed = 0, persist = true } = {}) {
   const KEY = 'popup-atlas:v1:' + seed;
@@ -68,7 +71,20 @@ export function createProgress({ seed = 0, persist = true } = {}) {
       return true;
     },
     collected(key) { return !!data.scraps[key]; },
+    /** Total ever collected of a kind (used by scraps.js flourish cadence). */
     scrapCount(kind) { return kind ? data.scrapCounts[kind] || 0 : Object.keys(data.scraps).length; },
+    /** Materials currently held = collected - handed in. This is what the atlas legend shows. */
+    heldCount(kind) { return (data.scrapCounts[kind] || 0) - (data.spentCounts[kind] || 0); },
+    /** Hand in `n` held materials of a kind (quest delivery). Returns how many were actually spent. */
+    spend(kind, n) {
+      const held = api.heldCount(kind);
+      const take = Math.max(0, Math.min(held, n | 0));
+      if (!take) return 0;
+      data.spentCounts[kind] = (data.spentCounts[kind] || 0) + take;
+      touch();
+      bus.emit('game:spend', { kind, n: take, held: held - take });
+      return take;
+    },
 
     /** Light a lamp for good. key = unique per lamp (e.g. "cx,cz" or "cx,cz,node"). @returns true if new */
     light(key, x, z) {
@@ -113,9 +129,11 @@ export function createProgress({ seed = 0, persist = true } = {}) {
       return s && typeof s === 'object' && s[id] && typeof s[id] === 'object' ? s[id] : null;
     },
 
-    /** Plain summary for the atlas page / debugging. */
+    /** Plain summary for the atlas page / debugging. Scraps are HELD counts (collected - spent). */
     summary() {
-      return { cells: api.cellCount(), scraps: { ...data.scrapCounts }, lanterns: api.lanternCount() };
+      const scraps = {};
+      for (const k in data.scrapCounts) scraps[k] = api.heldCount(k);
+      return { cells: api.cellCount(), scraps, lanterns: api.lanternCount() };
     },
     save,
     reset() {

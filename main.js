@@ -41,6 +41,33 @@ const showHint = params.get('hint') !== '0';
 
 state.seed = seed;
 
+// Audio is created at module scope (it only needs `bus` + CONFIG, no boot state) so that the
+// FIRST real user gesture can unlock it synchronously — iOS Safari requires AudioContext
+// creation/resume to happen inside a gesture's call stack. On iPhone the landing page's NEW /
+// CONTINUE button is a DOM click and the on-screen touch buttons preventDefault their
+// pointerdown, so controls.js `input:first` (canvas pointerdown / keydown only) may never fire
+// and the background music stayed silent. This capture-phase one-shot covers every gesture.
+const audio = createPaperAudio({ muted });
+let audioUnlocked = false;
+function unlockAudioOnGesture() {
+  if (audioUnlocked) return;
+  audioUnlocked = true;
+  audio.unlock();
+  // controls.js still emits 'input:first' for the hint; unlock is idempotent, so both paths coexist.
+  window.removeEventListener('pointerdown', unlockAudioOnGesture, true);
+  window.removeEventListener('keydown', unlockAudioOnGesture, true);
+  window.removeEventListener('touchend', unlockAudioOnGesture, true);
+}
+window.addEventListener('pointerdown', unlockAudioOnGesture, true);
+window.addEventListener('keydown', unlockAudioOnGesture, true);
+window.addEventListener('touchend', unlockAudioOnGesture, true);
+// iOS suspends the AudioContext when the app is backgrounded / screen locked; resume it as
+// soon as the page becomes visible again, otherwise the background music never comes back.
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden && audioUnlocked) audio.unlock();
+});
+if (typeof window !== 'undefined') window.__ptAudio = audio; // debug hook
+
 async function boot(quality, { resume = false, onProgress, resetPuzzle = false } = {}) {
   state.quality = quality;
   // One shared progress instance: the landing page (continue/restore) and the game systems
@@ -52,7 +79,7 @@ async function boot(quality, { resume = false, onProgress, resetPuzzle = false }
   const scene = new THREE.Scene();
   const { renderer, setSize: setRendererSize } = createRenderer({ canvas, quality });
   const materials = createMaterials({ quality });
-  const audio = createPaperAudio({ muted });
+  // audio is the module-scope instance created above (iOS gesture unlock); reused across boots.
   // Endless Book puzzle layer: fold-key cards + the sealed wall row (chapter 1 blueprint).
   const puzzles = createPuzzles({ seed, progress, scene, materials });
   state.puzzles = puzzles; // 共享给 launch（NEW 重置用）
@@ -125,7 +152,9 @@ async function boot(quality, { resume = false, onProgress, resetPuzzle = false }
     const rl = hypot2(_right.x, _right.z) || 1;
     state.listener.x = p.x; state.listener.z = p.z;
     state.listener.rightX = _right.x / rl; state.listener.rightZ = _right.z / rl;
-    world.update(dt, p, traveller.moveDir);
+    // During a quest cutscene the camera flies away from the traveller; stream/rise tiles
+    // around the cinematic focus instead so the destination's pop-up book stands up on screen.
+    world.update(dt, state.worldFocus || p, traveller.moveDir);
     puzzles.update(dt, p);
     if (guide) guide.update(dt);
     if (state.quest) state.quest.update(dt, p); // batch 4: star pickup / camel touch / dialog flow need the position
@@ -269,6 +298,8 @@ function launch(btn, resume) {
   const txt = btn.querySelector('.txt');
   btn.classList.add('loading');
   btn.disabled = true;
+  // 点击后立即隐藏另一个按钮：加载数秒期间不允许改选 NEW / CONTINUE（user 2026-12-20）
+  for (const s of startBtns) if (s.el !== btn) s.el.classList.add('hidden');
   landing.classList.add('launching');
 
     // 每秒涨 10%（拍板）：真实加载进度优先——电脑快时进度条跟着真跑，慢加载按每秒 10%
