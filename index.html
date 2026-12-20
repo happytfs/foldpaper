@@ -3,6 +3,10 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+    <!-- Mobile Chrome 缓存旧 HTML 会引用已被重建删除的 hash JS 包 -> 主模块 404 -> 按钮无事件 -> 点击无 loading (2026-12-21) -->
+    <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
+    <meta http-equiv="Pragma" content="no-cache" />
+    <meta http-equiv="Expires" content="0" />
     <meta name="theme-color" content="#1c2c34" />
     <title>Papertrails · Endless Book / 无尽谜题之书</title>
     <meta name="description" content="Explore an endless paper world. Wander through handcrafted villages, forests, and winding trails in Papertrails." />
@@ -23,12 +27,14 @@
     <meta name="twitter:image" content="https://happytfs.github.io/foldpaper/social-card.jpg" />
     <meta name="twitter:image:alt" content="A traveller exploring Papertrails, a colorful pop-up paper world." />
     <link rel="icon" href="data:," />
-    <style>html,body{background:#1c130d;height:100%;margin:0;overflow:hidden}canvas#atlas{touch-action:none;outline:none;width:100%;height:100%;display:block;position:fixed;inset:0}#hint{text-align:center;letter-spacing:.14em;color:#fff0d6c7;text-shadow:0 1px 6px #140a008c;pointer-events:none;-webkit-user-select:none;user-select:none;opacity:0;font:500 13px/1 Georgia,Times New Roman,serif;transition:opacity 1.4s;position:fixed;bottom:4.5vh;left:0;right:0}#hint.on{opacity:1}#landing{z-index:50;cursor:auto;background:linear-gradient(#efe3c3 0%,#e7d5a9 55%,#dcc894 100%);justify-content:center;align-items:center;transition:opacity 1.2s;display:flex;position:fixed;inset:0}#landing.gone{opacity:0;pointer-events:none}.scene{pointer-events:none;position:absolute;inset:0;overflow:hidden}.scene svg{position:absolute}#landing-fx{z-index:1;width:100%;height:100%;position:absolute;inset:0}.hills{width:100%;left:0}.hills.far{height:30vh;bottom:19%}.hills.near{height:20vh;bottom:19%}.water{background:linear-gradient(#6ea5986b,#578f8280);height:20%;position:absolute;bottom:0;left:0;right:0}.shimmer{background:#fff6df66;border-radius:2px;height:2px;animation:6s ease-in-out infinite alternate drift;position:absolute}@keyframes drift{0%{opacity:.4;transform:translate(-12px)}to{opacity:.9;transform:translate(12px)}}.bridge{width:min(300px,42vw);bottom:17%;left:10%}.house{width:104px;bottom:19.5%;right:12%}.smoke{filter:blur(5px);opacity:0;background:#7a5c3447;border-radius:50%;width:12px;height:12px;animation:8s linear infinite rise;position:absolute}@keyframes rise{0%{opacity:0;transform:translate(0)scale(.5)}12%{opacity:.5}60%{opacity:.3}to{opacity:0;transform:translate(18px,-110px)scale(2)}}@media (prefers-reduced-motion:reduce){.shimmer,.smoke{animation:none}.smoke{opacity:.25}}.panel{z-index:2;box-sizing:border-box;text-align:center;color:#4a3520;cursor:auto;-webkit-backdrop-filter:blur(6px);scrollbar-width:thin;background:#fdfaf0b8;border:1px solid #8c693773;border-radius:10px;width:min(560px,92vw);max-height:94vh;padding:clamp(24px,4.5vh,44px) clamp(22px,5vw,52px) clamp(18px,3vh,30px);animation:.9s both cardIn;position:relative;overflow-y:auto;box-shadow:0 30px 70px #5a3e1847}@keyframes cardIn{0%{opacity:0;transform:translateY(26px)}}.t-en{letter-spacing:.16em;text-align:center;color:#4a3520;text-shadow:0 1px #fffaeecc;font:700 clamp(26px,5vw,40px)/1.1 Georgia,Times New Roman,serif}.t-cn{letter-spacing:.42em;text-align:center;color:#5a4328;margin-top:6px;padding-left:.42em;font:500 clamp(15px,3vw,21px)/1.4 Georgia,STSong,SimSun,serif}.t-sub{text-align:center;color:#5a4328b8;margin:8px 0 0;font:italic 400 12.5px/1.5 Georgia,serif}.rule{border-top:1px dashed #8c693766;height:0;margin:clamp(12px,2.4vh,20px) 8%}.sec-label{letter-spacing:.22em;color:#7a5c34bf;text-align:center;margin-bottom:9px;font:600 10.5px/1 Georgia,serif}.q-options{flex-wrap:wrap;justify-content:center;gap:8px;display:flex}.q-btn{letter-spacing:.06em;cursor:pointer;color:#5a4328;background:#7a5c3414;border:1px solid #8c69378c;border-radius:3px;padding:9px 13px;font:600 12px/1 Georgia,serif;transition:transform .18s,box-shadow .18s,background .18s}.q-btn:hover{background:#7a5c3429}.q-btn.on{color:#fbf5e6;background:#6d5227;border-color:#6d5227;transform:translateY(-3px);box-shadow:0 7px 14px #5a3e184d}.keys{color:#5a4328d9;text-align:center;font:400 12.5px/1.9 Georgia,serif}.keys b{color:#fbf5e6;background:#6d5227;border:1px solid #5a3e1880;border-radius:3px;padding:1.5px 7px;font-weight:700;box-shadow:0 1.5px #5a3e184d}.keys-touch{color:#5a4328d9;text-align:center;font:400 13px/2 Georgia,serif;display:none}@media (pointer:coarse){.keys-pc{display:none}.keys-touch{display:block}}.start-btn{cursor:pointer;letter-spacing:.14em;color:#fbf5e6;background:#6d5227;border:none;border-radius:4px;width:min(420px,100%);margin:clamp(14px,2.6vh,22px) auto 0;padding:15px 10px;font:700 16px/1 Georgia,STSong,serif;transition:transform .16s,box-shadow .16s,opacity .16s;display:block;position:relative;box-shadow:0 6px 16px #5a3e1866,inset 0 1px #fffaee59}.start-btn:hover{transform:translateY(-2px);box-shadow:0 12px 26px #5a3e1873,inset 0 1px #fffaee59}.start-btn.loading,.start-btn.loading:hover{cursor:wait;transform:none}.start-btn:disabled{cursor:wait}.start-btn.hidden{display:none}.start-btn .fill{z-index:0;background:linear-gradient(90deg,#ffc247,#ff9d2e);width:0%;position:absolute;top:0;bottom:0;left:0}.start-btn .txt{z-index:1;position:relative}@media (orientation:portrait),(max-width:700px){.q-btn{letter-spacing:.02em;padding:8px 9px;font-size:11px}.q-options{gap:6px}}@media (max-height:640px){.panel{padding-top:18px}.rule{margin:8px 8%}.t-sub{margin-top:4px}}</style>
-    <script type="module" crossorigin src="./assets/index-C5lCrGWm.js"></script>
+    <style>html,body{background:#1c130d;height:100%;margin:0;overflow:hidden}canvas#atlas{touch-action:none;outline:none;width:100%;height:100%;display:block;position:fixed;inset:0}#hint{text-align:center;letter-spacing:.14em;color:#fff0d6c7;text-shadow:0 1px 6px #140a008c;pointer-events:none;-webkit-user-select:none;user-select:none;opacity:0;font:500 13px/1 Georgia,Times New Roman,serif;transition:opacity 1.4s;position:fixed;bottom:4.5vh;left:0;right:0}#hint.on{opacity:1}#home-btn{z-index:20;letter-spacing:.08em;cursor:pointer;-webkit-user-select:none;user-select:none;color:#5a4328;opacity:0;pointer-events:none;background:#f7edd6eb;border:1px solid #8c693799;border-radius:4px;padding:10px 13px;font:600 12px/1 Georgia,serif;transition:opacity .5s,transform .5s;position:fixed;top:18px;right:92px;transform:translateY(-6px);box-shadow:0 3px 10px #3c280a40}#home-btn.on{opacity:1;pointer-events:auto;transform:translateY(0)}#home-btn:hover{background:#fff7e4}#home-btn:active{transform:translateY(1px)}@media (pointer:coarse){#home-btn{display:none}}#menu-btn{z-index:21;letter-spacing:.08em;cursor:pointer;-webkit-user-select:none;user-select:none;color:#5a4328;opacity:0;pointer-events:none;background:#f7edd6eb;border:1px solid #8c693799;border-radius:4px;padding:10px 13px;font:600 12px/1 Georgia,serif;transition:opacity .5s,transform .5s;position:fixed;top:18px;right:18px;transform:translateY(-6px);box-shadow:0 3px 10px #3c280a40}#menu-btn.on{opacity:1;pointer-events:auto;transform:translateY(0)}#menu-btn:hover{background:#fff7e4}#menu-btn:active{transform:translateY(1px)}@media (pointer:coarse){#menu-btn{display:none}}#landing{z-index:50;cursor:auto;background:linear-gradient(#efe3c3 0%,#e7d5a9 55%,#dcc894 100%);justify-content:center;align-items:center;transition:opacity 1.2s;display:flex;position:fixed;inset:0}#landing.gone{opacity:0;pointer-events:none}.scene{pointer-events:none;position:absolute;inset:0;overflow:hidden}.scene svg{position:absolute}#landing-fx{z-index:1;width:100%;height:100%;position:absolute;inset:0}.hills{width:100%;left:0}.hills.far{height:30vh;bottom:19%}.hills.near{height:20vh;bottom:19%}.water{background:linear-gradient(#6ea5986b,#578f8280);height:20%;position:absolute;bottom:0;left:0;right:0}.shimmer{background:#fff6df66;border-radius:2px;height:2px;animation:6s ease-in-out infinite alternate drift;position:absolute}@keyframes drift{0%{opacity:.4;transform:translate(-12px)}to{opacity:.9;transform:translate(12px)}}.bridge{width:min(300px,42vw);bottom:17%;left:10%}.house{width:104px;bottom:19.5%;right:12%}.smoke{filter:blur(5px);opacity:0;background:#7a5c3447;border-radius:50%;width:12px;height:12px;animation:8s linear infinite rise;position:absolute}@keyframes rise{0%{opacity:0;transform:translate(0)scale(.5)}12%{opacity:.5}60%{opacity:.3}to{opacity:0;transform:translate(18px,-110px)scale(2)}}@media (prefers-reduced-motion:reduce){.shimmer,.smoke{animation:none}.smoke{opacity:.25}}.panel{z-index:2;box-sizing:border-box;text-align:center;color:#4a3520;cursor:auto;-webkit-backdrop-filter:blur(6px);scrollbar-width:thin;background:#fdfaf0b8;border:1px solid #8c693773;border-radius:10px;width:min(560px,92vw);max-height:94vh;padding:clamp(24px,4.5vh,44px) clamp(22px,5vw,52px) clamp(18px,3vh,30px);animation:.9s both cardIn;position:relative;overflow-y:auto;box-shadow:0 30px 70px #5a3e1847}@keyframes cardIn{0%{opacity:0;transform:translateY(26px)}}.t-en{letter-spacing:.16em;text-align:center;color:#4a3520;text-shadow:0 1px #fffaeecc;font:700 clamp(26px,5vw,40px)/1.1 Georgia,Times New Roman,serif}.t-cn{letter-spacing:.42em;text-align:center;color:#5a4328;margin-top:6px;padding-left:.42em;font:500 clamp(15px,3vw,21px)/1.4 Georgia,STSong,SimSun,serif}.t-sub{text-align:center;color:#5a4328b8;margin:8px 0 0;font:italic 400 12.5px/1.5 Georgia,serif}.rule{border-top:1px dashed #8c693766;height:0;margin:clamp(12px,2.4vh,20px) 8%}.sec-label{letter-spacing:.22em;color:#7a5c34bf;text-align:center;margin-bottom:9px;font:600 10.5px/1 Georgia,serif}.q-options{flex-wrap:wrap;justify-content:center;gap:8px;display:flex}.q-btn{letter-spacing:.06em;cursor:pointer;color:#5a4328;background:#7a5c3414;border:1px solid #8c69378c;border-radius:3px;padding:9px 13px;font:600 12px/1 Georgia,serif;transition:transform .18s,box-shadow .18s,background .18s}.q-btn:hover{background:#7a5c3429}.q-btn.on{color:#fbf5e6;background:#6d5227;border-color:#6d5227;transform:translateY(-3px);box-shadow:0 7px 14px #5a3e184d}.keys{color:#5a4328d9;text-align:center;font:400 12.5px/1.9 Georgia,serif}.keys b{color:#fbf5e6;background:#6d5227;border:1px solid #5a3e1880;border-radius:3px;padding:1.5px 7px;font-weight:700;box-shadow:0 1.5px #5a3e184d}.keys-touch{color:#5a4328d9;text-align:center;font:400 13px/2 Georgia,serif;display:none}@media (pointer:coarse){.keys-pc{display:none}.keys-touch{display:block}}.start-btn{cursor:pointer;letter-spacing:.14em;color:#fbf5e6;background:#6d5227;border:none;border-radius:4px;width:min(420px,100%);margin:clamp(14px,2.6vh,22px) auto 0;padding:15px 10px;font:700 16px/1 Georgia,STSong,serif;transition:transform .16s,box-shadow .16s,opacity .16s;display:block;position:relative;box-shadow:0 6px 16px #5a3e1866,inset 0 1px #fffaee59}.start-btn:hover{transform:translateY(-2px);box-shadow:0 12px 26px #5a3e1873,inset 0 1px #fffaee59}.start-btn.loading,.start-btn.loading:hover{cursor:wait;transform:none}.start-btn:disabled{cursor:wait}.start-btn.hidden{display:none}.start-btn .fill{z-index:0;background:linear-gradient(90deg,#ffc247,#ff9d2e);width:0%;position:absolute;top:0;bottom:0;left:0}.start-btn .txt{z-index:1;position:relative}@media (orientation:portrait),(max-width:700px){.q-btn{letter-spacing:.02em;padding:8px 9px;font-size:11px}.q-options{gap:6px}}@media (max-height:640px){.panel{padding-top:18px}.rule{margin:8px 8%}.t-sub{margin-top:4px}}</style>
+    <script type="module" crossorigin src="./assets/index-B51kzpqs.js"></script>
   </head>
   <body>
     <canvas id="atlas" tabindex="0"></canvas>
-    <div id="hint">WASD / click to walk &nbsp;·&nbsp; Shift run &nbsp;·&nbsp; Tab map &nbsp;·&nbsp; N night &nbsp;·&nbsp; M music &nbsp;·&nbsp; V view &nbsp;·&nbsp; touch: on-screen buttons</div>
+    <div id="hint">WASD / click to walk &nbsp;·&nbsp; Shift run &nbsp;·&nbsp; Tab map &nbsp;·&nbsp; N night &nbsp;·&nbsp; M music &nbsp;·&nbsp; V view &nbsp;·&nbsp; H home &nbsp;·&nbsp; touch: on-screen buttons</div>
+    <button id="home-btn" title="回到起点 (H)">⌂ 回到起点</button>
+    <button id="menu-btn" title="设置 (MENU)">☰ 菜单</button>
 
     <!-- ============ LANDING / 登录页：点 PLAY 从上次退出处装订书页 ============ -->
     <div id="landing">
@@ -94,5 +100,41 @@
       </div>
     </div>
 
+    <script>
+      // Watchdog (mobile Chrome, 2026-12-21): a cached index.html can reference a
+      // hash bundle that a rebuild deleted. The module 404s, launch() is never
+      // bound, and tapping NEW/CONTINUE does nothing (no loading). Detect "tapped
+      // but the main script never took over" and force one cache-busting reload.
+      (function () {
+        var FLAG = 'pt_boot_reload';
+        function bust(btn) {
+          var txt = btn.querySelector('.txt');
+          if (txt) txt.textContent = '\u8D44\u6E90\u5DF2\u8FC7\u671F \u00B7 \u6B63\u5728\u91CD\u65B0\u8F7D\u5165\u2026';
+          try {
+            var t = sessionStorage.getItem(FLAG);
+            if (t && Date.now() - Number(t) < 60000) return; // avoid a reload loop
+            sessionStorage.setItem(FLAG, String(Date.now()));
+          } catch (e) {}
+          var u = new URL(location.href);
+          u.searchParams.set('_cb', String(Date.now()));
+          location.replace(u.toString());
+        }
+        function arm(id) {
+          var b = document.getElementById(id);
+          if (!b) return;
+          b.addEventListener('click', function () {
+            // launch() adds .loading synchronously on click. If it is still absent
+            // shortly after, the module never bound its handler -> stale bundle.
+            setTimeout(function () {
+              var L = document.getElementById('landing');
+              if (b.classList.contains('loading')) return;
+              if (L && L.classList.contains('launching')) return;
+              bust(b);
+            }, 350);
+          }, false);
+        }
+        arm('new'); arm('play');
+      })();
+    </script>
   </body>
 </html>
