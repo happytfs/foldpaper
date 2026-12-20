@@ -1,7 +1,7 @@
 {
   "name": "papertrails",
   "private": true,
-  "version": "10.6.0",
+  "version": "10.7.0",
   "type": "module",
   "description": "Papertrails - a paper traveller walks across an endless pop-up book (Three.js walking toy)",
   "license": "MIT",

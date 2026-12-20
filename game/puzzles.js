@@ -14,6 +14,7 @@
 import * as THREE from 'three';
 import { makeGlowPillar } from '../render/glow-pillar.js';
 import { bus } from '../core/events.js';
+import { t as tr } from './i18n.js';
 
 const BLUEPRINT = {
   id: 'prologue',
@@ -193,7 +194,7 @@ export function createPuzzles({ seed, progress, scene, materials } = {}) {
           keysTaken.push(id);
           persist();
           if (musicRef && musicRef.chime) musicRef.chime('scrap');
-          showToast('拾起水晶钥匙（' + keysTaken.length + '/' + BLUEPRINT.needKeys + '）');
+          showToast(tr('toast.keyPickup', { n: keysTaken.length, need: BLUEPRINT.needKeys }));
           bus.emit('puzzle:key', { id: BLUEPRINT.id, count: keysTaken.length });
           break;
         }
@@ -204,7 +205,7 @@ export function createPuzzles({ seed, progress, scene, materials } = {}) {
         solved = true; // 序章完成 = 空气墙消散
         persist();
         if (musicRef && musicRef.chime) musicRef.chime('lantern');
-        showToast('序章完成——空气墙消散了，整个世界向你展开');
+        showToast(tr('toast.prologueDone'));
         bus.emit('puzzle:effect', { id: BLUEPRINT.id, what: 'bounds' });
       }
       // wall-bump hint: remind on EVERY fresh entry into the wall band (rising edge), with a
@@ -216,7 +217,7 @@ export function createPuzzles({ seed, progress, scene, materials } = {}) {
         const inBand = d > BLUEPRINT.boundsRadius - 1.6;
         if (inBand && !wallHintPrevIn && t - wallHintAt > 1.5) {
           wallHintAt = t;
-          showToast('收集5枚水晶可解锁更广阔的空间'); // 无尽谜题：弱化章节概念（用户 2026-12-18）
+          showToast(tr('toast.collectKeys')); // 无尽谜题：弱化章节概念（用户 2026-12-18）
         }
         wallHintPrevIn = inBand;
       }

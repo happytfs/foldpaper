@@ -4,6 +4,7 @@ import * as THREE from 'three';
 import { CONFIG, QUALITY, TILE_SIZE } from './core/config.js';
 import { bus } from './core/events.js';
 import { state } from './core/state.js';
+import * as i18n from './game/i18n.js';
 import { createLoop } from './core/loop.js';
 import { loadAssets } from './assets/loader.js';
 import { createWFC } from './world/wfc.js';
@@ -24,10 +25,13 @@ import { createGame } from './game/index.js';
 import { createProgress } from './game/progress.js';
 import { createViews } from './camera/views.js';
 import { createTouchUI } from './ui/touch-ui.js';
+import { createMenu } from './ui/menu.js';
 import { createPuzzles } from './game/puzzles.js';
 import { createGuide } from './game/guide.js';
 import { createHomeward } from './game/homeward.js';
 import { createQuest } from './game/quest.js';
+import { createUnderwater } from './game/underwater.js';
+import { createPortal } from './game/portal.js';
 import './ui/landing-fx.js'; // 素材动物散步 / 鸟飞 / 落叶（登录页氛围层，自启动自停止）
 import { getItem } from './core/storage.js';
 // Allocation-free two-dimensional length.
@@ -49,6 +53,11 @@ state.seed = seed;
 // and the background music stayed silent. This capture-phase one-shot covers every gesture.
 const audio = createPaperAudio({ muted });
 let audioUnlocked = false;
+// Settings menu (created inside boot once renderer/post/music exist); PC + touch share it.
+let settingsMenu = null;
+// While the settings overlay is open the traveller freezes (like the atlas page).
+let menuModal = false;
+bus.on('menu:visibility', (e) => { menuModal = !!(e && e.open); });
 function unlockAudioOnGesture() {
   if (audioUnlocked) return;
   audioUnlocked = true;
@@ -80,7 +89,7 @@ async function boot(quality, { resume = false, onProgress, resetPuzzle = false, 
   const hint = document.getElementById('hint');
 
   const scene = new THREE.Scene();
-  const { renderer, setSize: setRendererSize } = createRenderer({ canvas, quality });
+  const { renderer, setSize: setRendererSize, setQuality: setRendererQuality } = createRenderer({ canvas, quality });
   const materials = createMaterials({ quality });
   // audio is the module-scope instance created above (iOS gesture unlock); reused across boots.
   // Endless Book puzzle layer: fold-key cards + the sealed wall row (chapter 1 blueprint).
@@ -93,7 +102,24 @@ async function boot(quality, { resume = false, onProgress, resetPuzzle = false, 
   const lights = createLights({ scene, quality });
   const wfc = createWFC({ seed });
   const world = createWorld({ scene, assets, wfc, materials, quality, puzzles });
-  const traveller = createTraveller({ scene, assets, world, materials });
+  // ---- realm world proxy ---------------------------------------------------------------------------
+  // The traveller / camera / follow systems hold one `world` reference. A thin proxy forwards the
+  // four methods they use to whichever realm is active, so the SAME hero walks the surface book
+  // and the underwater lagoon without touching those systems. Extra methods (tileAt, activeTiles,
+  // heightAt used by game modules) are forwarded too; `realmWorld.set()` swaps the target.
+  const realmWorld = {
+    target: world,
+    set(w) { this.target = w; },
+    isWalkable(x, z) { return this.target.isWalkable(x, z); },
+    clearance(x, z) { return this.target.clearance(x, z); },
+    heightAt(x, z) { return this.target.heightAt(x, z); },
+    surfaceAt(x, z) { return this.target.surfaceAt(x, z); },
+    tileAt(cx, cz) { return this.target.tileAt(cx, cz); },
+    activeTiles() { return this.target.activeTiles ? this.target.activeTiles() : []; },
+    biomeAt(x, z) { return this.target.biomeAt(x, z); },
+    get seed() { return this.target.seed; },
+  };
+  const traveller = createTraveller({ scene, assets, world: realmWorld, materials });
   if (typeof window !== 'undefined') window.__pt = traveller.position; // debug hook: live position ref
   if (typeof window !== 'undefined') window.__ptWorld = world; // debug hook: tileAt/waterKindAt for tests
   const follow = createFollowCamera({ aspect: window.innerWidth / Math.max(1, window.innerHeight) });
@@ -103,7 +129,7 @@ async function boot(quality, { resume = false, onProgress, resetPuzzle = false, 
   if (typeof window !== 'undefined') window.__ptCtl = controls; // debug hook: click target (extended)
   const views = createViews({ follow }); // V cycles camera views
   // On-screen buttons on coarse-pointer devices; replays the keyboard shortcuts (Shift/Ctrl/Tab/N/M/V).
-  createTouchUI();
+  const touchUI = createTouchUI();
   const post = createPost({ renderer, scene, camera: follow.camera, quality });
   const music = createMusic({ audio });
   puzzles.attachMusic(music); // 折页之钥的音效走 music.chime（late bind）
@@ -119,6 +145,7 @@ async function boot(quality, { resume = false, onProgress, resetPuzzle = false, 
   if (typeof window !== 'undefined') window.__ptGuide = guide; // debug hook: registerHint/customs state
   // Gameplay progress is saved independently for each world seed.
   const game = createGame({ scene, renderer, world, wfc, traveller, follow, controls, lights, post, daynight, music, audio, life, assets, materials, progress, seed, quality });
+  if (typeof window !== 'undefined') window.__ptAtlasMap = game.atlasmap; // debug hook: atlas realm QA
   follow.setAssistGate(game.modal);
   // N: day / night, M: music on / off. The map page's speaker button asks via 'music:toggle'
   // (keyboard events are captured while the map is open); both paths answer 'music:state'.
@@ -145,8 +172,16 @@ async function boot(quality, { resume = false, onProgress, resetPuzzle = false, 
   function update(dt) {
     state.time = loop.time;
     state.frame = loop.frame;
+    const inSea = !!(portal && portal.realm === 'underwater');
+    // The original book lives under one layer: hide it wholesale in the lagoon so no surface
+    // tiles, air wall, granny, animals, weather or quest props leak into the second map.
+    if (surfaceLayer) surfaceLayer.visible = !inSea;
+    if (underwater) underwater.group.visible = inSea;
+    // Point the terrain proxy at the active realm BEFORE the traveller's physics pass, so a hero
+    // who was just teleported into the lagoon is resolved against lagoon ground, not the book.
+    if (portal) realmWorld.set(inSea ? underwater.world : world);
     const input = controls.getInput(dt) || idle;
-    traveller.update(dt, game.modal() ? idle : input); // No walking while the atlas page is open.
+    traveller.update(dt, (game.modal() || menuModal) ? idle : input); // No walking while the atlas page or settings menu is open.
     const p = traveller.position;
     const t = state.traveller;
     t.x = p.x; t.y = p.y; t.z = p.z;
@@ -155,19 +190,37 @@ async function boot(quality, { resume = false, onProgress, resetPuzzle = false, 
     const rl = hypot2(_right.x, _right.z) || 1;
     state.listener.x = p.x; state.listener.z = p.z;
     state.listener.rightX = _right.x / rl; state.listener.rightZ = _right.z / rl;
-    // During a quest cutscene the camera flies away from the traveller; stream/rise tiles
-    // around the cinematic focus instead so the destination's pop-up book stands up on screen.
-    world.update(dt, state.worldFocus || p, traveller.moveDir);
-    puzzles.update(dt, p);
-    if (guide) guide.update(dt);
-    if (state.quest) state.quest.update(dt, p); // batch 4: star pickup / camel touch / dialog flow need the position
+
+    // ---- realm switch: animate the underwater diorama while it is active --------------------------
+    if (portal) {
+      if (inSea) underwater.update(dt, p);
+      game.atlasmap.setRealm(inSea ? 'underwater' : 'surface', underwater);
+      // game.update() drives the atlas page on the surface; advance it here too, or Tab/MAP
+      // toggles its target state but the paper page never slides in.
+      if (inSea) game.atlasmap.update(dt);
+    }
+
+    if (!inSea) {
+      // During a quest cutscene the camera flies away from the traveller; stream/rise tiles
+      // around the cinematic focus instead so the destination's pop-up book stands up on screen.
+      world.update(dt, state.worldFocus || p, traveller.moveDir);
+      puzzles.update(dt, p);
+      if (guide) guide.update(dt);
+      if (questDone() && portal && !portal.enabled) portal.enableSurface();
+      if (life) life.update(dt, p, follow.camera);
+      if (animals) animals.update(dt);
+      game.update(dt);
+    }
+    // Quest chain runs in BOTH realms: the 13th (pearl) task is handed out / delivered by the
+    // mermaid in the sea, so dialog + pearl progress must update there too (user 2026-12-21).
+    if (state.quest) state.quest.update(dt, p); // star pickup / camel touch / dialog / pearl progress
+    // HOME whirl runs in BOTH realms: in the lagoon it carries the hero back to the lagoon
+    // landing spot, not to the surface book (and not through the gate).
     if (state.homeward) state.homeward.update(dt); // AFTER traveller.update: owns position.y during the whirl
+    if (portal) portal.update(dt);
     views.update(dt);
     follow.update(dt, traveller);
     daynight.update(dt);
-    if (life) life.update(dt, p, follow.camera);
-    if (animals) animals.update(dt);
-    game.update(dt);
     lights.update(dt, traveller, follow.camera);
     materials.update(dt);
   }
@@ -179,6 +232,10 @@ async function boot(quality, { resume = false, onProgress, resetPuzzle = false, 
   }
 
   const loop = createLoop({ update, render });
+  if (typeof window !== 'undefined') {
+    window.__ptRender = () => render(0); // debug hook: force one frame in headless QA
+    window.__ptStep = (dt = 0.016) => { update(dt); render(dt); }; // drive the whole frame under rAF throttling
+  }
 
   // ---- resize -----------------------------------------------------------------------------------
   function resize() {
@@ -192,10 +249,23 @@ async function boot(quality, { resume = false, onProgress, resetPuzzle = false, 
   window.addEventListener('resize', resize);
 
   // ---- hint (the only on-screen text) -----------------------------------------------------------
-  if (showHint) {
+  // Hotkey hint is keyboard-only: touch devices have their own on-screen buttons, so showing
+  // "WASD / Shift / Tab ..." there is noise. Hide it whenever the touch UI is active.
+  if (showHint && !touchUI) {
     hint.classList.add('on');
     bus.once('input:first', () => hint.classList.remove('on'));
   } else hint.remove();
+
+  // Desktop "back to spawn" button: replay the H key that homeward.js listens for (touch devices
+  // get touch-ui's own HOME button). onclick assignment avoids stacking listeners across boots.
+  const homeBtn = document.getElementById('home-btn');
+  if (homeBtn) {
+    homeBtn.onclick = () => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'h', code: 'KeyH', bubbles: true }));
+      homeBtn.blur();
+    };
+    homeBtn.classList.add('on');
+  }
 
   // Find a safe standable spot near (x, z) - spiral outward, without skipping the opening fold.
   function spiralFind(x, z) {
@@ -225,8 +295,74 @@ async function boot(quality, { resume = false, onProgress, resetPuzzle = false, 
   state.quest = createQuest({ scene, world, progress, guide, materials, animals, daynight, follow, spawn: { x: 0, z: 0 } });
   state.quest.setup();
   if (typeof window !== 'undefined') window.__ptQuest = state.quest;
-  // 回到出生点（H / 屏幕按钮）：纸圈龙卷风 + 渐黑转场，落定即存档——落点恒为世界原点
-  state.homeward = createHomeward({ scene, traveller, follow, lights, spawn: { x: 0, z: 0 }, progress, modalGate: game.modal });
+  // i18n QA hook: console 里 __ptI18n.setLocale('en-US') / toggleLocale() 即时切换中英文（偏好持久化）
+  if (typeof window !== 'undefined') {
+    window.__ptI18n = {
+      setLocale: i18n.setLocale, getLocale: i18n.getLocale,
+      toggleLocale: i18n.toggleLocale, availableLocales: i18n.availableLocales, t: i18n.t,
+    };
+  }
+  // 回到出生点（H / 屏幕按钮）：纸圈龙卷风 + 渐黑转场。落点是"当前世界的起点"，
+  // 地表为书页原点，海底为海底落点；HOME 不跨世界，跨世界走贝壳门。
+  state.homeward = createHomeward({
+    scene, traveller, follow, lights, spawn: { x: 0, z: 0 }, progress, modalGate: game.modal,
+    getSpawn: () => (state.portal && state.portal.realm === 'underwater' && state.underwater ? state.underwater.spawn : { x: 0, z: 0 }),
+    skipSave: () => !!(state.portal && state.portal.realm === 'underwater'),
+  });
+  if (typeof window !== 'undefined') window.__ptHome = state.homeward; // debug hook: whirl state
+
+  // ---- underwater realm + portal gates -----------------------------------------------------------
+  const underwater = createUnderwater({ scene, materials, seed });
+  if (resetAll) underwater.reset(); else underwater.load(); // NEW clears the lagoon save too
+  state.underwater = underwater;
+  // Assigned just below; the transition callback runs later, once the layer exists.
+  let surfaceLayer = null;
+  const applyRealmVisuals = (realm) => {
+    const sea = realm === 'underwater';
+    if (surfaceLayer) surfaceLayer.visible = !sea;
+    if (underwater) underwater.group.visible = sea;
+    // Never carry an open NPC dialog across the portal — the granny's line must not
+    // linger in the sea and the mermaid's must not linger back on land.
+    if (state.quest && typeof state.quest.closeDialog === 'function') state.quest.closeDialog();
+  };
+  const portal = createPortal({
+    scene, traveller, follow, progress,
+    surfaceSpawn: { x: 0, z: 0 }, underwater,
+    modalGate: game.modal,
+    onRealmChange: applyRealmVisuals,
+  });
+  state.portal = portal;
+  if (typeof window !== 'undefined') { window.__ptPortal = portal; window.__ptUnderwater = underwater; }
+
+  // ---- realm visual layers ---------------------------------------------------------------------
+  // Every surface system adds its own group straight to the scene. Collect them all under one
+  // hidden-in-the-lagoon layer so the original book, its air wall, the granny, animals, weather
+  // and quest props cannot leak into the underwater view. The hero, lights and lagoon stay put.
+  surfaceLayer = new THREE.Group();
+  surfaceLayer.name = 'surface-layer';
+  scene.add(surfaceLayer);
+  const realmKeep = new Set([
+    traveller.group, underwater.group,
+    // HOME's paper whirl must stay visible in the lagoon too.
+    ...(state.homeward && state.homeward.group ? [state.homeward.group] : []),
+    lights.hemi, lights.key, lights.key.target, lights.fill, lights.fill.target, lights.lantern,
+  ]);
+  for (const child of [...scene.children]) {
+    if (child === surfaceLayer || realmKeep.has(child)) continue;
+    surfaceLayer.add(child);
+  }
+  if (typeof window !== 'undefined') window.__ptRealm = {
+    get surfaceLayerVisible() { return surfaceLayer.visible; },
+    get underwaterVisible() { return underwater.group.visible; },
+  };
+  // HOME is realm-local (homeward.js): in the lagoon it lands at the lagoon spawn; crossing
+  // realms is only done by walking into one of the shell gates.
+  const questDone = () => state.quest && typeof state.quest.allDone === 'function' && state.quest.allDone();
+  // The surface gate only opens after the twelve surface quests are complete (allDone()).
+  // QA note: this used to be an unconditional portal.enableSurface() to test the lagoon;
+  // restore the real gating for release.
+  if (questDone()) portal.enableSurface();
+  console.log('[atlas] realm systems ready: underwater + portal');
   update(0);
   follow.snap(traveller);
   _right.setFromMatrixColumn(follow.camera.matrixWorld, 0);
@@ -243,6 +379,49 @@ async function boot(quality, { resume = false, onProgress, resetPuzzle = false, 
   };
   window.addEventListener('pagehide', saveSpot);
   document.addEventListener('visibilitychange', () => { if (document.hidden) saveSpot(); });
+
+  // ---- settings menu (PC top-right button + touch MENU button share this one overlay) -------
+  // Quality: hot-switch the renderer (DPR + shadows) and the post pipeline (targets/materials).
+  // Materials created at boot keep their tier, but renderer/post changes are the visible ones.
+  const applyQuality = (level) => {
+    if (!QUALITY[level]) return;
+    state.quality = level;
+    if (setRendererQuality) setRendererQuality(level);
+    if (post && post.setQuality) post.setQuality(level);
+    for (const b of qBtns) b.classList.toggle('on', b.dataset.q === level);
+    setRendererSize(Math.max(1, window.innerWidth), Math.max(1, window.innerHeight)); // re-apply DPR
+  };
+  // Music: set an absolute on/off (M key toggles; the menu needs a definite state).
+  const applyMusic = (on) => {
+    if (music.on !== on) { const v = music.toggle(); bus.emit('music:state', { on: v }); }
+  };
+  // Back to title: persist player + realm progress, then reload into the landing page (which
+  // offers CONTINUE from the just-saved spot). Save explicitly before reload; pagehide also fires.
+  const backToTitle = () => {
+    saveSpot();
+    if (underwater && underwater.save) underwater.save();
+    location.reload();
+  };
+  settingsMenu = createMenu({
+    onLocale: (loc) => i18n.setLocale(loc),
+    onQuality: applyQuality,
+    onMusic: applyMusic,
+    onExit: backToTitle,
+    getState: () => ({ locale: i18n.getLocale(), quality: state.quality, music: music.on }),
+  });
+  if (typeof window !== 'undefined') {
+    window.__ptMenu = settingsMenu;
+    window.__ptSetQuality = applyQuality;
+    window.__ptSetMusic = applyMusic;
+    window.__ptGetQuality = () => state.quality;
+    window.__ptGetMusic = () => music.on;
+    window.__ptRendererDpr = () => renderer.getPixelRatio();
+  }
+  // reveal the PC MENU button now that the game is live (touch devices hide it via CSS)
+  const menuBtn = document.getElementById('menu-btn');
+  if (menuBtn) menuBtn.classList.add('on');
+  if (menuBtn) menuBtn.addEventListener('click', () => settingsMenu && settingsMenu.toggle());
+  bus.on('menu:toggle', () => { if (settingsMenu) settingsMenu.toggle(); });
 
   loop.start();
 }

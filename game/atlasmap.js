@@ -38,7 +38,7 @@ const DEFAULTS = {
 
 const INK = '#5a3a28';
 // flat ground tones (fallback patchwork when the book bake cannot be read)
-const BIOME_GROUND = { heartland: '#c3c084', desert: '#e3c68f', snow: '#e7ecef', blossom: '#cdd596', pinewood: '#8fa07a' };
+const BIOME_GROUND = { heartland: '#c3c084', desert: '#e3c68f', snow: '#e7ecef', blossom: '#cdd596', pinewood: '#8fa07a', underwater: '#bcd9d2' };
 // washes laid over the heartland print of SHARED tiles so each biome reads in its own colour: [blend, colour, alpha] ...
 const BIOME_WASH = {
   heartland: [],
@@ -46,6 +46,7 @@ const BIOME_WASH = {
   snow: [['color', '#c9d8ea', 0.9], ['source-over', '#f1f4f6', 0.58]],
   blossom: [['color', '#b3c070', 0.3], ['source-over', '#f0c9c4', 0.1]],
   pinewood: [['color', '#557250', 0.55], ['multiply', '#b9c7b0', 0.55]],
+  underwater: [['color', '#79b7c2', 0.82], ['source-over', '#cfe9e2', 0.32]],
 };
 const SERIF = "Georgia, 'Times New Roman', serif";
 const TAU = Math.PI * 2;
@@ -89,6 +90,15 @@ export function createAtlasMap(ctx) {
   let t = 0; // 0 closed .. 1 open (linear time; eased on use)
   let basePose = null; // the follow pose to return to
   let mapDirty = true; let pageDirty = true; let cellsDirty = true;
+  // realm overlay (2026-12-20): when the hero is in the underwater lagoon the atlas page reads
+  // that realm's explored cells / pearls instead of the main book's progress.
+  let realm = 'surface';       // 'surface' | 'underwater'
+  let underwaterRef = null;    // createUnderwater() instance, injected by main.js
+  // The lagoon now uses the same cell size as the endless book (2 world units); keep the helper
+  // so a future realm with a different scale can still map its cells correctly.
+  // Every world -> cell conversion on this page must go through the active realm's scale.
+  const tileSize = () => (realm === 'underwater' && underwaterRef ? underwaterRef.TILE : TILE_SIZE);
+  const cellOf = (x, z) => [x / tileSize(), z / tileSize()];
   let zoomIdle = 0;
   let night = 0; // 0 day .. 1 night (the page light follows the world's)
   const nightGoal = () => (daynight && daynight.night ? 1 : 0);
@@ -121,7 +131,7 @@ export function createAtlasMap(ctx) {
     bus.on('game:collect', () => { pageDirty = true; }),
     // materials handed in at the quest house: the legend's held counts drop (bug 2026-12-19)
     bus.on('game:spend', () => { pageDirty = true; }),
-    bus.on('game:lantern', (e) => { if (e && e.key !== undefined) lamps.set(e.key, [e.x / TILE_SIZE, e.z / TILE_SIZE]); mapDirty = true; pageDirty = true; }),
+    bus.on('game:lantern', (e) => { if (e && e.key !== undefined) { const [lx, lz] = cellOf(e.x, e.z); lamps.set(e.key, [lx, lz]); } mapDirty = true; pageDirty = true; }),
     bus.on('game:reset', () => { lamps.clear(); cellsDirty = true; mapDirty = true; pageDirty = true; }),
     bus.on('resize', () => { pageDirty = true; mapDirty = true; }),
   ];
@@ -249,6 +259,26 @@ export function createAtlasMap(ctx) {
     if (icon(c, 'scrap_' + kind, x, y, size)) return;
     c.save(); c.translate(x, y); scrapShape(c, kind, size * 0.4); c.restore();
   }
+  /** Draw a real underwater sprite (landmark cutout / atlas prop) onto the atlas page. */
+  function seaIcon(c, name, x, y, size) {
+    if (!underwaterRef || !underwaterRef.iconImage) return false;
+    const o = underwaterRef.iconImage(name);
+    if (!o || !o.img || !o.img.width) return false;
+    const [sx, sy, sw, sh] = o.rect;
+    const k = size / Math.max(sw, sh);
+    c.drawImage(o.img, sx, sy, sw, sh, x - (sw * k) / 2, y - (sh * k) / 2, sw * k, sh * k);
+    return true;
+  }
+  // sea pearl: the lagoon's own collectible, printed as a small inked disc with a paper highlight
+  function drawPearl(c, x, y, size) {
+    const r = size * 0.34;
+    c.save();
+    c.fillStyle = '#eef6f2'; c.strokeStyle = INK; c.lineWidth = Math.max(0.75, size * 0.06);
+    c.beginPath(); c.arc(x, y, r, 0, TAU); c.fill(); c.stroke();
+    c.fillStyle = 'rgba(255, 255, 255, 0.9)';
+    c.beginPath(); c.arc(x - r * 0.3, y - r * 0.32, r * 0.24, 0, TAU); c.fill();
+    c.restore();
+  }
   function drawLamp(c, x, y, r) {
     const g = c.createRadialGradient(x, y, 0, x, y, r * 3);
     g.addColorStop(0, 'rgba(255, 196, 90, 0.75)'); g.addColorStop(1, 'rgba(255, 196, 90, 0)');
@@ -302,6 +332,23 @@ export function createAtlasMap(ctx) {
     c.restore();
   }
 
+  // Blue paper ellipse marking the undersea portal on the surface map (user 2026-12-21).
+  // Drawn only once the twelve quests are done and the gate has appeared. A soft shadow +
+  // warm-ink outline keep it in the game's die-cut paper style rather than a UI dot.
+  function drawPortalMark(c, x, y, size) {
+    c.save();
+    c.fillStyle = 'rgba(42, 26, 18, 0.28)';
+    c.beginPath(); c.ellipse(x, y + size * 0.06, size * 0.5, size * 0.3, 0, 0, TAU); c.fill();
+    const g = c.createLinearGradient(x, y - size * 0.3, x, y + size * 0.3);
+    g.addColorStop(0, '#5b9fd6'); g.addColorStop(1, '#2f6fa8');
+    c.fillStyle = g; c.strokeStyle = INK; c.lineWidth = Math.max(1, size * 0.055);
+    c.beginPath(); c.ellipse(x, y, size * 0.5, size * 0.3, 0, 0, TAU); c.fill(); c.stroke();
+    // inner highlight: a lighter arc so it reads as a portal ring, not a flat blob
+    c.strokeStyle = 'rgba(240, 250, 255, 0.85)'; c.lineWidth = Math.max(0.8, size * 0.05);
+    c.beginPath(); c.ellipse(x, y - size * 0.02, size * 0.28, size * 0.14, 0, Math.PI * 1.08, Math.PI * 1.92); c.stroke();
+    c.restore();
+  }
+
   // ---- tile thumbnails: the book's top-down bake, read back once ------------------------------------------------
   function buildThumbs() {
     const book = world && world.book;
@@ -347,15 +394,46 @@ export function createAtlasMap(ctx) {
     } catch (err) { console.warn('[atlasmap] tile prints unavailable, drawing symbols instead', err); }
   }
 
+  // The surface page bakes its 3D book atlas to a thumbnail strip (buildThumbs above). The lagoon
+  // has no book atlas: bake its OWN printed sprite sheet once the images decode, so the sea cells
+  // on the map carry real coral / sand / kelp prints instead of a flat green fill.
+  function buildSeaThumbs() {
+    if (realm !== 'underwater' || !underwaterRef || !gfx || gfx.seaThumbs) return;
+    const names = underwaterRef.thumbSources ? underwaterRef.thumbSources() : [];
+    if (!names.length) return;
+    const src = [];
+    for (const name of names) {
+      const o = underwaterRef.iconImage(name);
+      if (!o || !o.img || !o.img.width) { mapDirty = true; return; } // retry when the sprite decodes
+      src.push({ name, ...o });
+    }
+    const S = 96, cols = 8, rows = Math.ceil(src.length / cols);
+    const cv = document.createElement('canvas'); cv.width = cols * S; cv.height = rows * S;
+    const c = cv.getContext('2d');
+    src.forEach((o, i) => {
+      const [x, y, w, h] = o.rect;
+      c.drawImage(o.img, x, y, w, h, (i % cols) * S + 2, Math.floor(i / cols) * S + 2, S - 4, S - 4);
+    });
+    gfx.seaThumbs = { canvas: cv, cols, S, names: src.map((o) => o.name) };
+  }
+
   // ---- data ------------------------------------------------------------------------------------------------------
   function readCells() {
     cells.clear();
     let x0 = 1e9; let x1 = -1e9; let z0 = 1e9; let z1 = -1e9;
-    progress.eachCell((cx, cz, biome) => {
-      cells.set(key(cx, cz), typeof biome === 'string' ? biome : 'heartland');
-      if (cx < x0) x0 = cx; if (cx > x1) x1 = cx; if (cz < z0) z0 = cz; if (cz > z1) z1 = cz;
-    });
-    const px = Math.round(traveller.position.x / TILE_SIZE); const pz = Math.round(traveller.position.z / TILE_SIZE);
+    if (realm === 'underwater' && underwaterRef) {
+      for (const [cx, cz] of underwaterRef.exploredCells()) {
+        cells.set(key(cx, cz), 'underwater');
+        if (cx < x0) x0 = cx; if (cx > x1) x1 = cx; if (cz < z0) z0 = cz; if (cz > z1) z1 = cz;
+      }
+    } else {
+      progress.eachCell((cx, cz, biome) => {
+        cells.set(key(cx, cz), typeof biome === 'string' ? biome : 'heartland');
+        if (cx < x0) x0 = cx; if (cx > x1) x1 = cx; if (cz < z0) z0 = cz; if (cz > z1) z1 = cz;
+      });
+    }
+    const pc = cellOf(traveller.position.x, traveller.position.z);
+    const px = Math.round(pc[0]); const pz = Math.round(pc[1]);
     if (!cells.size) { x0 = x1 = px; z0 = z1 = pz; }
     bounds.x0 = x0; bounds.x1 = x1; bounds.z0 = z0; bounds.z1 = z1;
     cellsDirty = false;
@@ -364,7 +442,7 @@ export function createAtlasMap(ctx) {
 
   /** Centre on the traveller and zoom so the explored land fits round him (clamped). */
   function fitView() {
-    const px = traveller.position.x / TILE_SIZE; const pz = traveller.position.z / TILE_SIZE;
+    const [px, pz] = cellOf(traveller.position.x, traveller.position.z);
     const hx = Math.max(px - bounds.x0, bounds.x1 - px) + 0.5 + A.fitPad;
     const hz = Math.max(pz - bounds.z0, bounds.z1 - pz) + 0.5 + A.fitPad;
     const span = clamp(Math.max(hz * 2, (hx * 2) / frameAspect()), Math.max(A.minSpan, 8), A.fitMax);
@@ -419,10 +497,18 @@ export function createAtlasMap(ctx) {
 
     // ---- legend layout: groups flow into 1-3 rows along the bottom margin
     const s = progress.summary();
+    const inSea = realm === 'underwater' && underwaterRef;
+    const sea = inSea ? underwaterRef.stats() : null;
     const groups = [];
-    groups.push({ label: 'Scraps', kind: 'scraps', w: SCRAP_IDS.length * 1.3 });
-    groups.push({ label: 'Lanterns', kind: 'lamps', w: 2.3 });
-    groups.push({ label: 'Explored', kind: 'cells', w: 2.5 });
+    if (inSea) {
+      groups.push({ label: 'Pearls', kind: 'pearls', w: 2.2, n: sea.pearls, total: sea.pearlTotal });
+      groups.push({ label: 'Reefs', kind: 'reefs', w: 2.4, n: sea.landmarks });
+      groups.push({ label: 'Explored', kind: 'cells', w: 2.5, n: sea.explored });
+    } else {
+      groups.push({ label: 'Scraps', kind: 'scraps', w: SCRAP_IDS.length * 1.3 });
+      groups.push({ label: 'Lanterns', kind: 'lamps', w: 2.3 });
+      groups.push({ label: 'Explored', kind: 'cells', w: 2.5, n: s.cells });
+    }
     groups.push({ label: '', kind: 'rose', w: 1.5 });
     const GAP = 0.7;
     const margin = Math.max(10, 3.4 * u);
@@ -480,7 +566,13 @@ export function createAtlasMap(ctx) {
           c.beginPath(); c.moveTo(x - GAP * S * 0.5, y + S * 0.1); c.lineTo(x - GAP * S * 0.5, y + S * 1.5); c.stroke(); c.globalAlpha = 1;
         }
         if (gq.label) label(gq.label, x + S * 0.04, ly, Math.max(7, S * 0.21));
-        if (gq.kind === 'scraps') {
+        if (gq.kind === 'pearls') {
+          drawPearl(c, x + S * 0.42, cy, S * 0.78);
+          numeral(gq.n + '/' + gq.total, x + S * 0.92, cy + S * 0.02, Math.max(9, S * 0.4));
+        } else if (gq.kind === 'reefs') {
+          if (!seaIcon(c, 'coral_cathedral', x + S * 0.42, cy, S * 0.8)) drawPearl(c, x + S * 0.42, cy, S * 0.7);
+          numeral(gq.n, x + S * 0.92, cy + S * 0.02, Math.max(9, S * 0.4));
+        } else if (gq.kind === 'scraps') {
           SCRAP_IDS.forEach((id, i) => {
             const n = s.scraps[id] || 0;
             const ix = x + S * 0.42 + i * S * 1.3;
@@ -491,12 +583,14 @@ export function createAtlasMap(ctx) {
           drawLamp(c, x + S * 0.5, cy, S * 0.17);
           numeral(s.lanterns, x + S * 1.08, cy + S * 0.02, Math.max(9, S * 0.46));
         } else if (gq.kind === 'cells') {
-          // a tiny patchwork swatch
+          // a tiny patchwork swatch, tinted for the realm being shown
           const q = S * 0.26; const sx = x + S * 0.1; const sy = cy - q;
-          const tones = [BIOME_GROUND.heartland, BIOME_GROUND.desert, BIOME_GROUND.pinewood, BIOME_GROUND.blossom];
+          const tones = inSea
+            ? [BIOME_GROUND.underwater, '#79b7c2', '#cfe9e2', '#e8f2ef']
+            : [BIOME_GROUND.heartland, BIOME_GROUND.desert, BIOME_GROUND.pinewood, BIOME_GROUND.blossom];
           for (let i = 0; i < 4; i++) { c.fillStyle = tones[i]; c.fillRect(sx + (i % 2) * q, sy + (i >> 1) * q, q, q); }
           c.strokeStyle = INK; c.globalAlpha = 0.7; c.lineWidth = Math.max(0.75, 0.08 * u); c.strokeRect(sx, sy, q * 2, q * 2); c.globalAlpha = 1;
-          numeral(s.cells, x + S * 0.86, cy + S * 0.02, Math.max(9, S * 0.46));
+          numeral(gq.n, x + S * 0.86, cy + S * 0.02, Math.max(9, S * 0.46));
         } else if (gq.kind === 'rose') {
           drawRose(c, x + gq.w * S * 0.5, y + S * 0.86, S * 1.3);
           label('N', x + gq.w * S * 0.5, y + S * 0.1, Math.max(7, S * 0.2), 'center', 0.8);
@@ -510,13 +604,18 @@ export function createAtlasMap(ctx) {
   }
 
   // ---- the map: explored cells as a printed patchwork ------------------------------------------------------------
-  function cellInfo(cx, cz) { try { return wfc.get(cx, cz); } catch { return null; } }
+  function cellInfo(cx, cz) {
+    if (realm === 'underwater' && underwaterRef) return underwaterRef.world.tileAt(cx, cz);
+    try { return wfc.get(cx, cz); } catch { return null; }
+  }
   const ownArt = (id) => { const m = MODELS[id]; const b = m && m.biomes; if (!b) return false; const ks = Object.keys(b).filter((q) => b[q] > 0); return ks.length === 1 && ks[0] !== 'heartland'; };
 
   function drawMap() {
     const g = gfx;
     if (cellsDirty) readCells();
     buildThumbs();
+    const inSea = realm === 'underwater' && underwaterRef;
+    buildSeaThumbs();
     const fa = frameAspect();
     const TW = fa >= 1 ? A.texture : Math.round(A.texture * fa);
     const TH = fa >= 1 ? Math.round(A.texture / fa) : A.texture;
@@ -533,6 +632,9 @@ export function createAtlasMap(ctx) {
     const c = cv.getContext('2d');
     c.setTransform(1, 0, 0, 1, 0, 0); c.globalAlpha = 1; c.globalCompositeOperation = 'source-over';
     c.clearRect(0, 0, TW, TH);
+    // Paper showing through unexplored sea used to read as brown holes. Print a pale water wash
+    // under the whole lagoon plate instead; the ink coast still marks where he has actually been.
+    if (inSea) { c.fillStyle = '#dceae5'; c.fillRect(0, 0, TW, TH); }
 
     // faint graticule on the blank paper
     c.strokeStyle = INK; c.globalAlpha = 0.075; c.lineWidth = Math.max(0.75, ppc * 0.012);
@@ -546,7 +648,8 @@ export function createAtlasMap(ctx) {
     const l = g.layer.getContext('2d');
     l.setTransform(1, 0, 0, 1, 0, 0); l.globalAlpha = 1; l.globalCompositeOperation = 'source-over';
     l.clearRect(0, 0, TW, TH);
-    const th = g.thumbs;
+    const th = inSea ? null : g.thumbs;
+    const st = inSea ? g.seaThumbs : null;
     const list = [];
     for (let cz = cz0; cz <= cz1; cz++) {
       for (let cx = cx0; cx <= cx1; cx++) {
@@ -557,7 +660,13 @@ export function createAtlasMap(ctx) {
         const biome = info.biome || cells.get(key(cx, cz)) || 'heartland';
         const x = X(cx - 0.5); const y = Y(cz - 0.5); const sz = ppc + 0.6;
         const idx = th ? th.index.get(info.model) : undefined;
-        if (th && idx !== undefined) {
+        if (st) {
+          // real underwater prints: four sand sheets plus coral / kelp / shell thumbnails
+          let si = st.names.indexOf(info.model);
+          if (si < 0) si = Math.floor(hash(cx, cz, 41) * st.names.length) % st.names.length;
+          l.drawImage(st.canvas, (si % st.cols) * st.S + 2, Math.floor(si / st.cols) * st.S + 2,
+            st.S - 4, st.S - 4, x, y, sz, sz);
+        } else if (th && idx !== undefined) {
           l.save();
           l.translate(X(cx), Y(cz)); l.rotate((info.rot || 0) * Math.PI / 2);
           l.drawImage(th.canvas, (idx % th.cols) * th.S + 1, Math.floor(idx / th.cols) * th.S + 1, th.S - 2, th.S - 2, -sz / 2, -sz / 2, sz, sz);
@@ -633,17 +742,53 @@ export function createAtlasMap(ctx) {
     }
     c.globalAlpha = 1;
 
-    // 4. marks: lanterns, the traveller's pin (sized for the zoom they were drawn at)
+    // 4. marks: the active realm's own collectibles plus the traveller's pin
     const mark = Math.max(1.1, span * 0.075) * ppc;
-    for (const p of lamps.values()) {
-      const x = X(p[0]); const y = Y(p[1]);
-      if (x > -20 && y > -20 && x < TW + 20 && y < TH + 20) drawLamp(c, x, y, Math.max(2, mark * 0.07));
+    if (realm === 'underwater' && underwaterRef) {
+      // landmark thumbnails: one per explored 8x8 chunk, cut from the same papercraft sheet
+      if (underwaterRef.landmarks) {
+        for (const lm of underwaterRef.landmarks()) {
+          const x = X(lm.x / underwaterRef.TILE); const y = Y(lm.z / underwaterRef.TILE);
+          if (x < -40 || y < -40 || x > TW + 40 || y > TH + 40) continue;
+          const sz = Math.max(6, mark * 0.52);
+          if (!seaIcon(c, lm.name, x, y, sz)) {
+            c.save(); c.fillStyle = '#e8c98f'; c.strokeStyle = INK; c.lineWidth = Math.max(0.75, sz * 0.05);
+            c.beginPath(); c.arc(x, y, sz * 0.3, 0, TAU); c.fill(); c.stroke(); c.restore();
+          }
+          if (sz > 22) {
+            c.save(); c.font = `600 ${Math.max(8, sz * 0.19)}px ${SERIF}`; c.textAlign = 'center';
+            c.fillStyle = INK; c.globalAlpha = 0.8; c.fillText(lm.label, x, y + sz * 0.62); c.restore();
+          }
+        }
+      }
+      for (const p of underwaterRef.pearlMarks()) {
+        const x = X(p.x / underwaterRef.TILE); const y = Y(p.z / underwaterRef.TILE);
+        if (x > -20 && y > -20 && x < TW + 20 && y < TH + 20) {
+          c.save(); if (p.gone) c.globalAlpha = 0.3;
+          drawPearl(c, x, y, Math.max(3, mark * 0.42)); c.restore();
+        }
+      }
+    } else {
+      for (const p of lamps.values()) {
+        const x = X(p[0]); const y = Y(p[1]);
+        if (x > -20 && y > -20 && x < TW + 20 && y < TH + 20) drawLamp(c, x, y, Math.max(2, mark * 0.07));
+      }
     }
     const md = traveller.moveDir || { x: 0, z: -1 };
-    drawPin(c, X(traveller.position.x / TILE_SIZE), Y(traveller.position.z / TILE_SIZE), mark * 0.8, md.x, md.z);
-    // quest deliver point: golden ? at the material house (quest.js sets __ptQuest)
-    const qp = (typeof window !== 'undefined' && window.__ptQuest) ? window.__ptQuest.deliverPoint() : null;
-    if (qp) drawQuest(c, X(qp.x / TILE_SIZE), Y(qp.z / TILE_SIZE), mark * 0.7);
+    const [hx, hz] = cellOf(traveller.position.x, traveller.position.z);
+    drawPin(c, X(hx), Y(hz), mark * 0.8, md.x, md.z);
+    // the golden ? belongs to the surface book only
+    if (realm !== 'underwater') {
+      const qp = (typeof window !== 'undefined' && window.__ptQuest) ? window.__ptQuest.deliverPoint() : null;
+      if (qp) { const [qx, qz] = cellOf(qp.x, qp.z); drawQuest(c, X(qx), Y(qz), mark * 0.7); }
+      // undersea portal marker: only after the twelve quests are done (the gate has appeared).
+      const portal = (typeof window !== 'undefined') ? window.__ptPortal : null;
+      if (portal && portal.enabled && portal.surfaceGate) {
+        const [px, pz] = cellOf(portal.surfaceGate.x, portal.surfaceGate.z);
+        const mx = X(px), my = Y(pz);
+        if (mx > -40 && my > -40 && mx < TW + 40 && my < TH + 40) drawPortalMark(c, mx, my, mark * 0.95);
+      }
+    }
 
     g.tMap.needsUpdate = true;
     mapDirty = false;
@@ -772,10 +917,22 @@ export function createAtlasMap(ctx) {
     get open() { return want; },
     /** 0 closed .. 1 fully open (eased). */
     get amount() { return ease(t); },
+    /** QA hooks: which realm's data the page reads, and what it currently drew. */
+    get realm() { return realm; },
+    get exploredCount() { return cells.size; },
+    debugCell(cx, cz) { if (cellsDirty) readCells(); return cellInfo(cx, cz); },
     toggle() { setOpen(!want); return want; },
     show(v = true) { setOpen(v); },
     /** Redraw the page and the map now (they otherwise redraw only when progress changes while open). */
     redraw() { if (!gfx) return; pageDirty = true; mapDirty = true; refresh(true); },
+    /** Switch the atlas data source when the hero crosses between the surface book and the lagoon. */
+    setRealm(r, uw) {
+      if (realm === r && underwaterRef === uw) return;
+      realm = r; underwaterRef = uw || null;
+      cellsDirty = true; mapDirty = true; pageDirty = true;
+      if (want) { readCells(); fitView(); }
+      if (gfx) refresh(true);
+    },
     update(dt) {
       if (!gfx || (!want && t <= 0)) return; // closed: nothing to do
       const before = t;
@@ -823,7 +980,7 @@ export function createAtlasMap(ctx) {
     },
     /** Debug / checks: the view, the frame and the helper canvases. */
     get view() { return view; },
-    get debug() { return gfx ? { thumbs: gfx.thumbs && gfx.thumbs.canvas, map: gfx.mapCanvas, page: gfx.pageCanvas, icons: !!iconTable, frame, win, lamps: lamps.size } : null; },
+    get debug() { return gfx ? { thumbs: gfx.thumbs && gfx.thumbs.canvas, seaThumbs: !!gfx.seaThumbs, map: gfx.mapCanvas, page: gfx.pageCanvas, icons: !!iconTable, frame, win, lamps: lamps.size } : null; },
     dispose() {
       for (const off of offs) off();
       if (!headless) {

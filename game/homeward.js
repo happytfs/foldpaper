@@ -14,12 +14,15 @@ const FADE_T = 0.4;    // s to black
 const UNFADE_T = 0.55; // s back from black
 const TOP = 2.3;       // lift height above ground
 
-export function createHomeward({ scene, traveller, follow, lights, spawn, progress, modalGate } = {}) {
+export function createHomeward({ scene, traveller, follow, lights, spawn, getSpawn, skipSave, progress, modalGate } = {}) {
   const ST = { IDLE: 0, LIFT: 1, FADE: 2, UNFADE: 3 };
   let st = ST.IDLE;
   let t = 0;
   let sx = spawn.x, sz = spawn.z;
   let baseY = 0;
+  // HOME lands at the spawn of the CURRENT realm: the book's origin on the surface, the lagoon
+  // landing spot under water. It never crosses realms (that is what the shell gate is for).
+  const homeTarget = () => (getSpawn ? getSpawn() : { x: sx, z: sz });
 
   // ---- paper whirl: four flat rings stacked into a funnel, each spinning at its own rate -------
   const group = new THREE.Group();
@@ -73,8 +76,9 @@ export function createHomeward({ scene, traveller, follow, lights, spawn, progre
     if (st !== ST.IDLE) return;
     if (modalGate && modalGate()) return;
     if (state.inputLock) return; // fishing holds the rod — no whirl while he cannot walk
-    // already at the spawn: nothing to do (and no whirl to watch)
-    if (Math.hypot(traveller.position.x - sx, traveller.position.z - sz) < 0.5) return;
+    const target = homeTarget();
+    // already at this realm's spawn: nothing to do (and no whirl to watch)
+    if (Math.hypot(traveller.position.x - target.x, traveller.position.z - target.z) < 0.5) return;
     st = ST.LIFT;
     t = 0;
     baseY = traveller.position.y;
@@ -85,10 +89,12 @@ export function createHomeward({ scene, traveller, follow, lights, spawn, progre
 
   function land() {
     const dx = traveller.moveDir.x, dz = traveller.moveDir.z;
-    traveller.teleport(sx, sz, dx, dz);
+    const target = homeTarget();
+    traveller.teleport(target.x, target.z, dx, dz);
     follow.snap(traveller);
     if (lights) lights.update(0, traveller, follow.camera); // signature: (dt, traveller, camera) — main.js L201
-    if (progress) { progress.setPlayer(sx, sz, dx, dz); progress.save(); }
+    // Only the surface book has a progress save; the lagoon keeps its own explored/pearl data.
+    if (progress && !(skipSave && skipSave())) { progress.setPlayer(target.x, target.z, dx, dz); progress.save(); }
     group.visible = false;
   }
 
@@ -134,6 +140,8 @@ export function createHomeward({ scene, traveller, follow, lights, spawn, progre
   return {
     update,
     trigger,
+    group, // main.js keeps this out of the hidden surface layer so the whirl shows in the lagoon
+    debugTarget() { const t = homeTarget(); return { x: t.x, z: t.z }; },
     dispose() {
       window.removeEventListener('keydown', onKeyDown);
       scene.remove(group);
@@ -141,7 +149,5 @@ export function createHomeward({ scene, traveller, follow, lights, spawn, progre
       if (btn) btn.remove();
     },
     debugState() { return { st, t: +t.toFixed(2) }; },
-    /** Test hook: report where the whirl would set him down. */
-    debugTarget() { return { x: sx, z: sz }; },
   };
 }

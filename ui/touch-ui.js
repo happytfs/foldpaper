@@ -6,12 +6,14 @@
 // atlasmap.js window-capture), so no module wiring is needed, and any future key feature
 // gets a button by adding one line to BUTTONS.
 //
-// Layout: utility buttons in one top-right row (VIEW / MAP / NIGHT / FULL / MUSIC),
+// Layout: utility buttons in one top-right row (MENU / MAP / NIGHT / FULL / VIEW / HOME),
 // RUN alone at the bottom-left as a latching toggle (tap once to run, tap again to
 // walk) - no hold-to-run, and nothing else near the screen edges, so edge taps that
 // steer the traveller are never swallowed by a button. FULL toggles element fullscreen
-// (Android / desktop hide the browser bars; skipped on iPhone Safari, which has none);
-// MUSIC replays the M key and mirrors the speaker icon from 'music:state'.
+// (Android / desktop hide the browser bars; skipped on iPhone Safari, which has none).
+// MENU replaces the old VIEW slot at the far right and opens the settings overlay;
+// VIEW moved into the old MUSIC slot. MUSIC was removed (user 2026-12-21): music is now
+// controlled in the settings menu, and HOME took the freed MUSIC slot (right 284).
 //
 // While the atlas map page is open every button hides (atlasmap.js broadcasts
 // 'map:visibility'); the layer comes back when the page closes.
@@ -53,12 +55,13 @@ const ICON_OFF = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" str
 // bent rod: curved blank from the lower left up to the tip, line down, round hook
 const ICON_ROD = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20 C 5 12, 9 5, 17 4"/><path d="M17 4 C 18.6 4.2, 19 5.4, 19 7 L 19 14"/><path d="M19 14 a 2 2 0 1 0 0.01 0"/></svg>';
 
-// top-right row, right to left: VIEW MAP NIGHT MUSIC; RUN latches alone at bottom-left.
-// Positions add env(safe-area-inset-*): in fullscreen on notched phones (landscape) the
-// buttons keep clear of the cutout and the gesture bar instead of hiding under them.
+// top-right row, right to left: MENU MAP NIGHT FULL VIEW HOME; RUN latches alone at bottom-left.
+// (user 2026-12-21) MUSIC removed; HOME took the freed MUSIC slot (right 284) so the row stays
+// contiguous. VIEW sits at right 230, MENU at right 14. Positions add env(safe-area-inset-*)
+// so in fullscreen on notched phones the buttons keep clear of the cutout and gesture bar.
 const EDGE = 'env(safe-area-inset-right, 0px)';
 const BUTTONS = [
-  { id: 'view',   key: 'v',       code: 'KeyV',     glyph: '◎',  label: 'VIEW',  pos: { right: `calc(14px + ${EDGE})`, top: 'calc(14px + env(safe-area-inset-top, 0px))' } },
+  { id: 'menu',   menu: true,     glyph: '☰',    label: 'MENU',  pos: { right: `calc(14px + ${EDGE})`, top: 'calc(14px + env(safe-area-inset-top, 0px))' } },
   { id: 'map',    key: 'Tab',     code: 'Tab',      glyph: '⊞',  label: 'MAP',   pos: { right: `calc(68px + ${EDGE})`, top: 'calc(14px + env(safe-area-inset-top, 0px))' } },
   { id: 'night',  key: 'n',       code: 'KeyN',     glyph: '☾',  label: 'NIGHT', pos: { right: `calc(122px + ${EDGE})`, top: 'calc(14px + env(safe-area-inset-top, 0px))' } },
   // fullscreen toggle: tap = browser bars hide, tap again = bars return; the icon stays lit
@@ -66,8 +69,8 @@ const BUTTONS = [
   // Click (not pointerdown) + a short re-entry cooldown: after leaving fullscreen some mobile
   // browsers still deliver a stray tap, and a pointerdown toggle could read it as a new request.
   { id: 'full',   fullscreen: true, glyph: '⛶',    label: 'FULL',  pos: { right: `calc(176px + ${EDGE})`, top: 'calc(14px + env(safe-area-inset-top, 0px))' } },
-  // music on / off: replays the M key; the speaker icon mirrors 'music:state' from main.js
-  { id: 'music',  key: 'm',       code: 'KeyM',     glyph: ICON_ON, label: 'MUSIC', music: true, pos: { right: `calc(230px + ${EDGE})`, top: 'calc(14px + env(safe-area-inset-top, 0px))' } },
+  // view cycle: moved into the old MUSIC slot per user request
+  { id: 'view',   key: 'v',       code: 'KeyV',     glyph: '◎',  label: 'VIEW',  pos: { right: `calc(230px + ${EDGE})`, top: 'calc(14px + env(safe-area-inset-top, 0px))' } },
   // home / return to spawn: replays the H key (homeward.js listens); whirl + fade teleport
   { id: 'home',   key: 'h',       code: 'KeyH',     glyph: '⌂',    label: 'HOME',  pos: { right: `calc(284px + ${EDGE})`, top: 'calc(14px + env(safe-area-inset-top, 0px))' } },
   // latch: tap = Shift down (run), tap again = Shift up (normal pace)
@@ -169,6 +172,14 @@ export function createTouchUI() {
         setTimeout(() => el.classList.remove('on'), 220);
       });
       bus.on('music:state', (e) => { glyphEl.innerHTML = e && e.on ? ICON_ON : ICON_OFF; });
+    } else if (b.menu) {
+      // settings menu: let main.js open/close the shared overlay (same one the desktop MENU button uses)
+      el.addEventListener('pointerdown', (e) => {
+        e.preventDefault();
+        bus.emit('menu:toggle');
+        el.classList.add('on');
+        setTimeout(() => el.classList.remove('on'), 220);
+      });
     } else if (b.latch) {
       let on = false;
       const set = (v) => {
@@ -192,6 +203,8 @@ export function createTouchUI() {
 
   // the atlas map page covers the whole screen: take the buttons off it entirely
   bus.on('map:visibility', (e) => { layer.classList.toggle('hidden', !!(e && e.open)); });
+  // the settings overlay also covers the screen (and has its own close button)
+  bus.on('menu:visibility', (e) => { layer.classList.toggle('hidden', !!(e && e.open)); });
 
   // fishing holds the rod: every button except MUSIC is dimmed and dead until the fish lands or
   // gets away (the rod button itself stays live - it is the judge tap while biting)

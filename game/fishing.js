@@ -11,6 +11,7 @@ import * as THREE from 'three';
 import { CONFIG } from '../core/config.js';
 import { bus } from '../core/events.js';
 import { state } from '../core/state.js';
+import { t as tr } from './i18n.js';
 
 const C = CONFIG.game.fishing;
 const DEG = Math.PI / 180;
@@ -40,11 +41,11 @@ function fishTexture(body, belly, fin) {
   const t = new THREE.CanvasTexture(c); t.anisotropy = 4; return t;
 }
 const FISH = {
-  heartland: { name: '锦鲤', tex: () => fishTexture('#e8893c', '#f7d9a8', '#d4692a') },
-  blossom:   { name: '锦鲤', tex: () => fishTexture('#e8893c', '#f7d9a8', '#d4692a') },
-  pinewood:  { name: '青鱼', tex: () => fishTexture('#4e8a6a', '#cfe6d4', '#3a6e50') },
-  desert:    { name: '金鲈', tex: () => fishTexture('#d9b23c', '#f2e3b0', '#b8922a') },
-  snow:      { name: '冰鱼', tex: () => fishTexture('#7aa8d9', '#dcebf7', '#5a88b8') },
+  heartland: { nameKey: 'fish.koi',     tex: () => fishTexture('#e8893c', '#f7d9a8', '#d4692a') },
+  blossom:   { nameKey: 'fish.koi',     tex: () => fishTexture('#e8893c', '#f7d9a8', '#d4692a') },
+  pinewood:  { nameKey: 'fish.carp',    tex: () => fishTexture('#4e8a6a', '#cfe6d4', '#3a6e50') },
+  desert:    { nameKey: 'fish.perch',   tex: () => fishTexture('#d9b23c', '#f2e3b0', '#b8922a') },
+  snow:      { nameKey: 'fish.icefish', tex: () => fishTexture('#7aa8d9', '#dcebf7', '#5a88b8') },
 };
 const fishOf = (biome) => FISH[biome] || FISH.heartland;
 
@@ -192,7 +193,7 @@ export function createFishing(ctx) {
   function judge() {
     if (st !== ST.BITE) return;
     const off = Math.abs(cursor - zoneC);
-    if (off <= C.perfectW / 2) land('完美！');
+    if (off <= C.perfectW / 2) land(tr('toast.fishPerfect'));
     else if (off <= C.zoneW / 2) land('');
     else miss();
   }
@@ -200,7 +201,7 @@ export function createFishing(ctx) {
     st = ST.CATCH; t = 0; fish.visible = true;
     layer.style.display = 'none';
     progress.collect(`fish_${Date.now().toString(36)}`, 'fish', spot.x, spot.z);
-    showToast(`钓到了${spotKind.name}${tag ? ' · ' + tag : ''}`);
+    showToast(tr('toast.fishCaught', { name: tr(spotKind.nameKey), tag: tag ? ' · ' + tag : '' }));
   }
   function miss() { reelIn(); }
   function reelIn() {
@@ -234,7 +235,7 @@ export function createFishing(ctx) {
       const has = !!spot;
       if (has !== spotSeen) {
         spotSeen = has;
-        if (has && loopTime() - toastAt > 12) { toastAt = loopTime(); showToast('湖边 · 按 F 或点钓钮抛竿', 2200); }
+        if (has && loopTime() - toastAt > 12) { toastAt = loopTime(); showToast(tr('toast.fishSpot'), 2200); }
       }
       if (has) {
         const head = project(traveller.position.x, traveller.position.y + 1.35, traveller.position.z);

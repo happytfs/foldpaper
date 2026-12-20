@@ -12,8 +12,11 @@
 //   - folded-flat animals and the companion itself never trigger it.
 import * as THREE from 'three';
 import { bus } from '../core/events.js';
+import { t } from './i18n.js';
 
-const HINT = '驻足可以令宠物跟随';
+// Resolved at show-time, not module-load time, so a language switch in the settings menu
+// is reflected by the next hint card (the old const HINT locked in Chinese at boot).
+const hintText = () => t('toast.petFollow');
 const SCAN = 0.2;      // s between pet scans (animals.list() allocates — never per-frame)
 const RANGE = 1.0;     // trigger distance — INSIDE dwellFollow.notice (1.1): when the card shows,
                        // standing still already meets the follow check, so the tip never lies
@@ -40,7 +43,7 @@ export function createGuide({ follow, traveller, animals } = {}) {
   document.head.appendChild(style);
   const tip = document.createElement('div');
   tip.id = 'guide-tip';
-  tip.textContent = HINT;
+  tip.textContent = hintText();
   document.body.appendChild(tip);
 
   const _v = new THREE.Vector3();
@@ -100,7 +103,13 @@ export function createGuide({ follow, traveller, animals } = {}) {
       // pet lesson: a player who has already learned to follow pets must still get the door card
       for (const h of customs) {
         if (h.told) continue;
-        if (Math.hypot(h.x - px, h.z - pz) < h.r) { h.told = true; showCard(h.text, 3600); return; }
+        if (Math.hypot(h.x - px, h.z - pz) < h.r) {
+          h.told = true;
+          // text may be a function so it is resolved at show-time (language may have changed
+          // since boot) — quest.js passes () => t('quest.hint.house') for exactly this reason.
+          showCard(typeof h.text === 'function' ? h.text() : h.text, 3600);
+          return;
+        }
       }
       if (retired) return; // retires only the PET lesson below, never the custom cards above
       // the lesson is learned once ANY pet has actually followed him (dwell follow) — or the
@@ -112,7 +121,7 @@ export function createGuide({ follow, traveller, animals } = {}) {
         if ((a.id !== 'cat' && a.id !== 'dog') || !a.shown || a.comp) continue;
         if (Math.hypot(a.x - px, a.z - pz) < RANGE) {
           cool = COOLDOWN;
-          showCard(HINT);
+          showCard(hintText());
           break;
         }
       }

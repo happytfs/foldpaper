@@ -3,6 +3,10 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+    <!-- Mobile Chrome 缓存旧 HTML 会引用已被重建删除的 hash JS 包 -> 主模块 404 -> 按钮无事件 -> 点击无 loading (2026-12-21) -->
+    <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
+    <meta http-equiv="Pragma" content="no-cache" />
+    <meta http-equiv="Expires" content="0" />
     <meta name="theme-color" content="#1c2c34" />
     <title>Papertrails · Endless Book / 无尽谜题之书</title>
     <meta name="description" content="Explore an endless paper world. Wander through handcrafted villages, forests, and winding trails in Papertrails." />
@@ -34,6 +38,34 @@
         pointer-events: none; user-select: none; opacity: 0; transition: opacity 1.4s ease;
       }
       #hint.on { opacity: 1; }
+
+      /* Desktop "back to spawn" button (touch devices use touch-ui's HOME button instead). */
+      #home-btn {
+        position: fixed; right: 92px; top: 18px; z-index: 20;
+        font: 600 12px/1 Georgia, serif; letter-spacing: 0.08em;
+        padding: 10px 13px; border-radius: 4px; cursor: pointer; user-select: none;
+        background: rgba(247, 237, 214, 0.92); color: #5a4328;
+        border: 1px solid rgba(140, 105, 55, 0.6); box-shadow: 0 3px 10px rgba(60, 40, 10, 0.25);
+        opacity: 0; transform: translateY(-6px); pointer-events: none; transition: opacity 0.5s ease, transform 0.5s ease;
+      }
+      #home-btn.on { opacity: 1; transform: translateY(0); pointer-events: auto; }
+      #home-btn:hover { background: #fff7e4; }
+      #home-btn:active { transform: translateY(1px); }
+      @media (pointer: coarse) { #home-btn { display: none; } }
+
+      /* Desktop MENU button (top-right). Opens the settings overlay. Touch devices use touch-ui's MENU. */
+      #menu-btn {
+        position: fixed; right: 18px; top: 18px; z-index: 21;
+        font: 600 12px/1 Georgia, serif; letter-spacing: 0.08em;
+        padding: 10px 13px; border-radius: 4px; cursor: pointer; user-select: none;
+        background: rgba(247, 237, 214, 0.92); color: #5a4328;
+        border: 1px solid rgba(140, 105, 55, 0.6); box-shadow: 0 3px 10px rgba(60, 40, 10, 0.25);
+        opacity: 0; transform: translateY(-6px); pointer-events: none; transition: opacity 0.5s ease, transform 0.5s ease;
+      }
+      #menu-btn.on { opacity: 1; transform: translateY(0); pointer-events: auto; }
+      #menu-btn:hover { background: #fff7e4; }
+      #menu-btn:active { transform: translateY(1px); }
+      @media (pointer: coarse) { #menu-btn { display: none; } }
 
       /* ============================== LANDING / 登录页 ============================== */
       /* 色调与游戏内画面一致（user 2026-12-19）：暖黄纸底 + 暖褐墨线 + 青绿山水点缀 */
@@ -136,7 +168,9 @@
   </head>
   <body>
     <canvas id="atlas" tabindex="0"></canvas>
-    <div id="hint">WASD / click to walk &nbsp;·&nbsp; Shift run &nbsp;·&nbsp; Tab map &nbsp;·&nbsp; N night &nbsp;·&nbsp; M music &nbsp;·&nbsp; V view &nbsp;·&nbsp; touch: on-screen buttons</div>
+    <div id="hint">WASD / click to walk &nbsp;·&nbsp; Shift run &nbsp;·&nbsp; Tab map &nbsp;·&nbsp; N night &nbsp;·&nbsp; M music &nbsp;·&nbsp; V view &nbsp;·&nbsp; H home &nbsp;·&nbsp; touch: on-screen buttons</div>
+    <button id="home-btn" title="回到起点 (H)">⌂ 回到起点</button>
+    <button id="menu-btn" title="设置 (MENU)">☰ 菜单</button>
 
     <!-- ============ LANDING / 登录页：点 PLAY 从上次退出处装订书页 ============ -->
     <div id="landing">
@@ -202,6 +236,42 @@
       </div>
     </div>
 
+    <script>
+      // Watchdog (mobile Chrome, 2026-12-21): a cached index.html can reference a
+      // hash bundle that a rebuild deleted. The module 404s, launch() is never
+      // bound, and tapping NEW/CONTINUE does nothing (no loading). Detect "tapped
+      // but the main script never took over" and force one cache-busting reload.
+      (function () {
+        var FLAG = 'pt_boot_reload';
+        function bust(btn) {
+          var txt = btn.querySelector('.txt');
+          if (txt) txt.textContent = '\u8D44\u6E90\u5DF2\u8FC7\u671F \u00B7 \u6B63\u5728\u91CD\u65B0\u8F7D\u5165\u2026';
+          try {
+            var t = sessionStorage.getItem(FLAG);
+            if (t && Date.now() - Number(t) < 60000) return; // avoid a reload loop
+            sessionStorage.setItem(FLAG, String(Date.now()));
+          } catch (e) {}
+          var u = new URL(location.href);
+          u.searchParams.set('_cb', String(Date.now()));
+          location.replace(u.toString());
+        }
+        function arm(id) {
+          var b = document.getElementById(id);
+          if (!b) return;
+          b.addEventListener('click', function () {
+            // launch() adds .loading synchronously on click. If it is still absent
+            // shortly after, the module never bound its handler -> stale bundle.
+            setTimeout(function () {
+              var L = document.getElementById('landing');
+              if (b.classList.contains('loading')) return;
+              if (L && L.classList.contains('launching')) return;
+              bust(b);
+            }, 350);
+          }, false);
+        }
+        arm('new'); arm('play');
+      })();
+    </script>
     <script type="module" src="/main.js"></script>
   </body>
 </html>

@@ -15,8 +15,9 @@ import * as THREE from 'three';
 import { bus } from '../core/events.js';
 import { state } from '../core/state.js';
 import { TILE_SIZE } from '../core/config.js';
-import { makeGlowPillar } from '../render/glow-pillar.js';
 import { QUESTS } from './quests-data.js';
+import { GRANNY_VIEWS, GRANNY_CARD_RATIO } from './granny-parts.js';
+import { t } from './i18n.js';
 
 const HOUSE_MODELS = new Set(['house', 'village', 'village_b']);
 const SCAN_MAX = 25;      // tiles from spawn to search for the quest house
@@ -29,10 +30,19 @@ const STYLE = `
   #quest-bar { position: fixed; left: 14px; top: 22%; width: 212px; z-index: 20;
     background: rgba(255, 240, 214, 0.85); border: 1.5px solid rgba(160, 120, 60, 0.4);
     border-radius: 10px; padding: 10px 14px; box-shadow: 0 3px 14px rgba(20, 10, 0, 0.3);
-    color: #3a2c18; pointer-events: none; user-select: none; transition: opacity 0.4s ease; }
-  #quest-bar.hidden { opacity: 0; }
+    color: #3a2c18; user-select: none; transition: opacity 0.4s ease; }
+  #quest-bar.hidden { opacity: 0; pointer-events: none; }
   #quest-bar .q-cap { font: 600 9px/1 Georgia, 'Times New Roman', serif; letter-spacing: 0.16em;
     color: #8a6a3a; margin-bottom: 5px; }
+  /* scrollable multi-task list: click a task to focus, drag / wheel to scroll */
+  #quest-bar .q-list { max-height: min(46vh, 360px); overflow-y: auto; overflow-x: hidden;
+    scrollbar-width: thin; scrollbar-color: rgba(150,110,55,0.55) transparent; }
+  #quest-bar .q-list::-webkit-scrollbar { width: 6px; }
+  #quest-bar .q-list::-webkit-scrollbar-thumb { background: rgba(150,110,55,0.55); border-radius: 3px; }
+  #quest-bar .q-item { padding: 5px 0 6px; cursor: pointer; border-bottom: 1px solid rgba(160,120,60,0.22); }
+  #quest-bar .q-item:last-child { border-bottom: none; }
+  #quest-bar .q-item.focus .q-title { color: #8a5a12; }
+  #quest-bar .q-npc { font: 600 8px/1.2 Georgia, 'STSong', serif; letter-spacing: 0.1em; color: #9a7a48; margin-bottom: 2px; }
   #quest-bar .q-title { font: 600 14px/1.35 Georgia, 'STSong', serif; }
   #quest-bar .q-progress { margin-top: 4px; font: 600 13px/1 Georgia, 'Times New Roman', serif; color: #c98a1e; }
   /* 引导提示语（水晶集齐→婆婆有话要说）：与谜题 toast 同款暖纸风格 */
@@ -180,6 +190,72 @@ function villagerTexture() {
   return t;
 }
 
+/* ------------------------------------------------------------------------------------------------
+ * Paper-cut figure-sheet granny (user 2026-12-20).
+ * The old single painted plane is replaced by a set of separate die-cut cards, assembled the same
+ * way the traveller is built in player/traveller.js: named parts, hinge pivots, a rig group and a
+ * model group. Each part is a texture-mapped card from granny/_cut (chroma-keyed from the generated
+ * figure sheet with the papercraft skill). Front/side/back cards are swapped by the player's bearing
+ * so she reads from any side; arms, head, hat and lantern swing on paper pivots. No card cuts into
+ * another: layering is done with small z-offsets and assembled from foot-up world sizes.
+ * ------------------------------------------------------------------------------------------------ */
+// Overall card height in world units. The card canvas has transparent padding and the traveller
+// wears a tall straw hat, so a plain 0.6 made her read ~25% shorter than the player. 0.76 brings
+// the visible figure in line with the traveller (CONFIG.TRAVELLER_HEIGHT = 0.6).
+const GRANNY_H = 0.76;
+
+/** Build one whole-body card: a PlaneGeometry with its pivot at the feet (bottom edge).
+ *  `ratio` is the source PNG canvas width/height, kept undistorted. */
+function grannyCard(url, h, ratio) {
+  const w = h * ratio;
+  const geo = new THREE.PlaneGeometry(w, h);
+  geo.translate(0, h / 2, 0);  // pivot at the feet, so she stands on the ground
+  const tex = new THREE.TextureLoader().load(url);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  const mat = new THREE.MeshBasicMaterial({ map: tex, transparent: true, side: THREE.DoubleSide, depthWrite: false });
+  const mesh = new THREE.Mesh(geo, mat);
+  return mesh;
+}
+
+/** Whole-body granny: three style-matched cards (front / side / back). No runtime part assembly —
+ *  bearing picks one whole card; the left-facing side is a mirror of the right-facing card. */
+function buildFigureGranny() {
+  const root = new THREE.Group();
+  root.name = 'granny';
+  const rig = new THREE.Group();
+  rig.name = 'granny-rig';
+  const model = new THREE.Group();
+  model.name = 'granny-model';
+  root.add(rig); rig.add(model);
+
+  const cards = {
+    front: grannyCard(GRANNY_VIEWS.front, GRANNY_H, GRANNY_CARD_RATIO),
+    side: grannyCard(GRANNY_VIEWS.side, GRANNY_H, GRANNY_CARD_RATIO),
+    back: grannyCard(GRANNY_VIEWS.back, GRANNY_H, GRANNY_CARD_RATIO),
+  };
+  cards.front.name = 'granny_front'; cards.side.name = 'granny_side'; cards.back.name = 'granny_back';
+  for (const k of ['back', 'side', 'front']) {
+    cards[k].position.set(0, 0, 0.01 * (k === 'front' ? 1 : 0));
+    model.add(cards[k]);
+  }
+
+  // bearing -> which whole card shows; side card is mirrored to face the player.
+  function setView(localAngle) {
+    const a = Math.abs(localAngle);
+    const face = a < Math.PI / 3 ? 'front' : (a > 2 * Math.PI / 3 ? 'back' : 'side');
+    for (const k of ['front', 'side', 'back']) cards[k].visible = (k === face);
+    // side card is authored facing right. Flip so she faces TOWARD the player:
+    // player on her +bearing flank (localAngle>0) -> she faces left (mirrored);
+    // player on her -bearing flank (localAngle<0) -> she faces right (as authored).
+    cards.side.scale.x = localAngle < 0 ? 1 : -1;
+    return face;
+  }
+  setView(0);
+
+  return { root, rig, model, cards, setView };
+}
+
 /** Night star cut-out (star quest): golden five-point paper star with a die-cut edge. */
 function starTexture() {
   const c = document.createElement('canvas'); c.width = 64; c.height = 64;
@@ -208,11 +284,32 @@ export function createQuest({ scene, world, progress, guide, materials, animals,
   document.head.appendChild(style);
   const bar = document.createElement('div');
   bar.id = 'quest-bar';
-  bar.innerHTML = '<div class="q-cap">当前任务</div><div class="q-title"></div><div class="q-progress"></div>';
+  // Multi-task list (2026-12-21): several NPCs can hand out tasks at once; each accepted task
+  // gets its own .q-item. The list scrolls so any number of tasks can be inspected. Single-task
+  // state looks identical to the old one-item bar.
+  bar.innerHTML = `<div class="q-cap">${t('quest.bar.cap')}</div><div class="q-list"></div>`;
   document.body.appendChild(bar);
-  const qTitle = bar.querySelector('.q-title');
-  const qProg = bar.querySelector('.q-progress');
+  const qList = bar.querySelector('.q-list');
+  // qTitle / qProg kept as compatibility aliases to the FIRST item's nodes (used by legacy code).
+  let qTitle = null, qProg = null;
   bus.on('map:visibility', (e) => bar.classList.toggle('hidden', !!(e && e.open)));
+
+  /** Render the quest bar from a list of items: [{ title, progress, npc, id, focus }]. */
+  function renderBar(items) {
+    qList.innerHTML = '';
+    for (const it of items) {
+      const row = document.createElement('div');
+      row.className = 'q-item' + (it.focus ? ' focus' : '');
+      if (it.id) row.dataset.id = it.id;
+      if (it.npc) { const n = document.createElement('div'); n.className = 'q-npc'; n.textContent = it.npc; row.appendChild(n); }
+      const ti = document.createElement('div'); ti.className = 'q-title'; ti.textContent = it.title || ''; row.appendChild(ti);
+      const pr = document.createElement('div'); pr.className = 'q-progress'; pr.textContent = it.progress || ''; row.appendChild(pr);
+      if (it.id) row.addEventListener('click', () => { focusTask(it.id); });
+      qList.appendChild(row);
+    }
+    qTitle = qList.querySelector('.q-title');
+    qProg = qList.querySelector('.q-progress');
+  }
 
   // 引导提示语元素（水晶集齐→婆婆似乎有话要说）
   const cueEl = document.createElement('div');
@@ -230,12 +327,13 @@ export function createQuest({ scene, world, progress, guide, materials, animals,
   const dialog = document.createElement('div');
   dialog.id = 'quest-dialog';
   dialog.className = 'hidden';
-  dialog.innerHTML = '<div class="qd-name">收集屋的婆婆</div><div class="qd-say"></div><div class="qd-title"></div><div class="qd-btns"></div>';
+  dialog.innerHTML = `<div class="qd-name">${t('quest.dialog.name')}</div><div class="qd-say"></div><div class="qd-title"></div><div class="qd-btns"></div>`;
   document.body.appendChild(dialog);
   const dSay = dialog.querySelector('.qd-say');
   const dTitle = dialog.querySelector('.qd-title');
   const dBtns = dialog.querySelector('.qd-btns');
   function showDialog(mode, def) {
+    refreshDialogName();
     dTitle.textContent = def ? def.title : '';
     dTitle.style.display = def ? '' : 'none';
     dBtns.innerHTML = '';
@@ -245,6 +343,12 @@ export function createQuest({ scene, world, progress, guide, materials, animals,
   }
   function hideDialog() { dialog.classList.add('hidden'); dialogMode = null; }
   function say(text) { dSay.textContent = text; }
+  /** Who is currently speaking: the mermaid for the undersea pearl task, else the granny. */
+  function dialogName() {
+    const def = (focusId && QUESTS.find((q) => q.id === focusId)) || QUESTS[idx];
+    return (def && def.npc === 'mermaid') ? t('quest.dialog.mermaid') : t('quest.dialog.name');
+  }
+  function refreshDialogName() { const n = dialog.querySelector('.qd-name'); if (n) n.textContent = dialogName(); }
 
   // ---- quest house selection --------------------------------------------------------------------
   let house = null;   // { x, z, cx, cz, model, door: {x, z}, solitary: bool }
@@ -303,8 +407,9 @@ export function createQuest({ scene, world, progress, guide, materials, animals,
     return pick;
   }
 
-  // ---- paper villager + light shaft (batch 3 kept, batch 4 unchanged) -----------------------------
-  let villager = null;
+  // ---- whole-body-card granny (no light shaft) ----------------------------------------------------
+  let villager = null;   // the root group (kept name for the rest of quest.js / sway code)
+  let figure = null;     // { root, rig, model, cards, setView } — whole-body cards, no part assembly
   let baseFace = 0;
   let clock = 0;
   function buildMarkers(h) {
@@ -312,19 +417,12 @@ export function createQuest({ scene, world, progress, guide, materials, animals,
     g.name = 'quest-house-markers';
     const gy = world.heightAt ? (world.heightAt(h.door.x, h.door.z) || 0) : 0;
     const face = Math.atan2(spawn.x - h.x, spawn.z - h.z); // toward the spawn side
-    const geo = new THREE.PlaneGeometry(0.58, 0.95);
-    geo.translate(0, 0.475, 0); // pivot at the feet: the sway tips the card about its base
-    villager = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ map: villagerTexture(), transparent: true, side: THREE.DoubleSide, depthWrite: false }));
+    figure = buildFigureGranny();
+    villager = figure.root;
     villager.position.set(h.door.x, gy, h.door.z);
     baseFace = face;
     villager.rotation.y = face;
     g.add(villager);
-    const shaft = makeGlowPillar(0.26, 2.0);
-    shaft.position.set(h.door.x, gy, h.door.z);
-    shaft.rotation.y = face;
-    shaft.renderOrder = 1;
-    g.add(shaft);
-    villager.renderOrder = 2;
     scene.add(g);
     return g;
   }
@@ -335,13 +433,54 @@ export function createQuest({ scene, world, progress, guide, materials, animals,
   //   'granny' — find the material collector (villager); walking to her triggers the star quest
   //   'quest'  — the twelve-task chain; idx 0 (star) is auto-accepted, the rest are offered manually
   const saved = progress.getTask('quests_v2') || {};
-  let idx = saved.idx ?? 0;                    // current quest index (0 = the star tutorial)
-  let accepted = !!saved.accepted;             // current quest accepted (progress being tracked)
-  let baseCounts = saved.baseCounts || {};     // snapshots taken at acceptance (explored / lantern / scrap baselines)
+  let idx = saved.idx ?? 0;                    // chain head: the NEXT task to be handed out
+  let accepted = !!saved.accepted;             // focus task accepted (progress being tracked)
+  let baseCounts = saved.baseCounts || {};     // focus task snapshots (explored / lantern / scrap baselines)
   let deliveries = saved.deliveries || {};     // per bring-quest id: animals already handed in
   let camelTouched = saved.camelTouched || []; // "x,z" keys of camels already touched
   let cooldownUntil = saved.cooldownUntil || 0;
   let stage = saved.stage;                     // 'keys' | 'granny' | 'quest'
+
+  // ---- multi-task instances (2026-12-21) --------------------------------------------------------
+  // Each accepted task gets an INDEPENDENT instance so several NPCs can hand out tasks at once
+  // and their progress never interferes. The chain head `idx` + the globals above remain the
+  // "focus task" (the one currently being talked about) for backward compatibility.
+  // instance = { id, npc, accepted, baseCounts:{}, deliveries:{}, camelTouched:[], done:false }
+  let instances = {};
+  let focusId = saved.focusId || null;         // def id of the focused task
+  let focusTaskId = saved.focusTaskId || null; // user-clicked focus in the quest bar
+  if (saved.instances && typeof saved.instances === 'object') {
+    instances = saved.instances;
+  } else if (saved.idx != null && (saved.accepted || idx > 0)) {
+    // migrate the single legacy task into an instance
+    const def = QUESTS[Math.min(idx, QUESTS.length - 1)];
+    if (def) instances[def.id] = {
+      id: def.id, npc: def.npc || 'granny', accepted: !!saved.accepted,
+      baseCounts: { ...(saved.baseCounts || {}) }, deliveries: { ...(saved.deliveries || {}) },
+      camelTouched: (saved.camelTouched || []).slice(), done: false,
+    };
+  }
+  function getInstance(defId, create) {
+    if (!instances[defId] && create) {
+      const def = QUESTS.find((q) => q.id === defId);
+      instances[defId] = {
+        id: defId, npc: def ? (def.npc || 'granny') : 'granny', accepted: false,
+        baseCounts: {}, deliveries: {}, camelTouched: [], done: false,
+      };
+    }
+    return instances[defId] || null;
+  }
+  /** All tasks currently accepted and not yet delivered — shown in the scrollable quest bar. */
+  function activeInstances() {
+    return QUESTS.filter((q) => { const i = instances[q.id]; return i && i.accepted && !i.done; });
+  }
+  /** Snapshot of the live counters a task bases its progress on. */
+  function snapshot() {
+    const s = { cells: sum().cells, lanterns: sum().lanterns };
+    for (const k of ['leaf', 'petal', 'feather', 'snowflake', 'shell', 'fish', 'star']) s[k] = sum().scraps[k] || 0;
+    s.pearls = pearlCount();
+    return s;
+  }
   if (stage !== 'keys' && stage !== 'granny' && stage !== 'quest') {
     // legacy saves (no stage yet): infer from the puzzle + quest state
     const pro = progress.getPuzzle('prologue') || {};
@@ -359,6 +498,7 @@ export function createQuest({ scene, world, progress, guide, materials, animals,
     progress.setTask('quests_v2', {
       stage, idx, accepted, baseCounts, deliveries,
       camelTouched: camelTouched.slice(0, 40), cooldownUntil,
+      instances, focusId, focusTaskId,
     });
     progress.save();
   }
@@ -367,20 +507,45 @@ export function createQuest({ scene, world, progress, guide, materials, animals,
    *  Material-type quests read the player's HELD count (collected - handed in), which is the
    *  very same number the atlas legend prints — so the quest bar and the map stay in lockstep.
    *  Delivering a quest spends those materials (see deliverCurrent), so the map total drops. */
-  function progressOf(def) {
-    if (def.type === 'star') return { cur: Math.min(sum().scraps.star || 0, def.need), need: def.need };
-    if (def.type === 'scrap') return { cur: Math.min(sum().scraps[def.kind] || 0, def.need), need: def.need };
-    if (def.type === 'explored') return { cur: sum().cells - (baseCounts.cells || 0), need: def.need };
-    if (def.type === 'fish') return { cur: Math.min(sum().scraps.fish || 0, def.need), need: def.need };
-    if (def.type === 'lantern') return { cur: sum().lanterns - (baseCounts.lanterns || 0), need: def.need };
-    if (def.type === 'bring') return { cur: deliveries[def.id] || 0, need: def.need };
-    if (def.type === 'touch') return { cur: camelTouched.length, need: def.need };
-    return { cur: 0, need: 1 };
+  /** Undersea pearls collected so far (0 if the realm is not loaded yet). */
+  function pearlCount() {
+    const uw = state.underwater;
+    return (uw && typeof uw.stats === 'function') ? (uw.stats().pearls || 0) : 0;
+  }
+  /** Progress of a task -> { cur, need }.
+   *  `inst` defaults to the focused task's instance (falling back to the legacy globals).
+   *
+   *  Two kinds of progress source (bug fix 2026-12-21):
+   *   - MATERIAL tasks (star / scrap / fish / pearl) read the player's HELD count directly —
+   *     the same number the atlas legend prints. Materials collected BEFORE accepting the task
+   *     count too (the multi-task refactor had wrongly subtracted an acceptance baseline here,
+   *     which regressed "already collected materials are not counted"). Delivering spends the
+   *     stock via progress.spend(), so the count drops naturally afterwards.
+   *   - INCREMENT tasks (explored cells / lanterns) keep accumulating over the whole run, so
+   *     they use THIS task's own acceptance baseline -> tasks never interfere.
+   *  Because every material kind is unique across QUESTS, several NPC tasks can run at once
+   *  without their material counts interfering. */
+  function progressOf(def, inst) {
+    inst = inst || (focusId ? instances[focusId] : null);
+    const base = inst ? inst.baseCounts : baseCounts;
+    const deliv = inst ? inst.deliveries : deliveries;
+    const touched = inst ? inst.camelTouched : camelTouched;
+    const delta = (key, now) => Math.max(0, now - (base[key] || 0));
+    let cur = 0;
+    if (def.type === 'star')    cur = sum().scraps.star || 0;
+    else if (def.type === 'scrap')   cur = sum().scraps[def.kind] || 0;
+    else if (def.type === 'fish')    cur = sum().scraps.fish || 0;
+    else if (def.type === 'pearl')   cur = pearlCount();
+    else if (def.type === 'explored') cur = delta('cells', sum().cells);
+    else if (def.type === 'lantern') cur = delta('lanterns', sum().lanterns);
+    else if (def.type === 'bring')   cur = deliv[def.id] || 0;
+    else if (def.type === 'touch')   cur = touched.length;
+    return { cur: Math.max(0, Math.min(cur, def.need)), need: def.need };
   }
 
-  /** Does the current quest sit at / beyond its goal? */
-  function progressDone(def) {
-    const p = progressOf(def);
+  /** Does a task sit at / beyond its goal? */
+  function progressDone(def, inst) {
+    const p = progressOf(def, inst);
     return p.cur >= p.need;
   }
 
@@ -433,11 +598,22 @@ export function createQuest({ scene, world, progress, guide, materials, animals,
   }
 
   // ---- dialog flow --------------------------------------------------------------------------------
-  function acceptCurrent() {
-    const def = QUESTS[idx];
+  function acceptCurrent(defArg) {
+    const def = defArg || QUESTS[idx];
+    if (!def) return;
     accepted = true;
-    baseCounts = { cells: sum().cells, lanterns: sum().lanterns };
-    for (const k of ['leaf', 'petal', 'feather', 'snowflake', 'shell', 'fish', 'star']) baseCounts[k] = sum().scraps[k] || 0;
+    // Independent instance with its OWN baseline snapshot (multi-task: no interference).
+    const snap = snapshot();
+    const inst = getInstance(def.id, true);
+    inst.accepted = true; inst.done = false;
+    inst.baseCounts = { ...snap };
+    if (!inst.deliveries) inst.deliveries = {};
+    if (!inst.camelTouched) inst.camelTouched = [];
+    // keep the focus globals in sync with the newly accepted task
+    baseCounts = { ...snap };
+    focusId = def.id;
+    deliveries = inst.deliveries;
+    camelTouched = inst.camelTouched;
     persist();
     hideDialog();
     const cine = dialogCine || !!def.forced;
@@ -459,7 +635,7 @@ export function createQuest({ scene, world, progress, guide, materials, animals,
     dTitle.style.display = 'none';
     dBtns.innerHTML = '';
     const acc = document.createElement('button');
-    acc.className = 'qd-btn'; acc.textContent = '好的，我去找';
+    acc.className = 'qd-btn'; acc.textContent = t('quest.btn.go');
     acc.addEventListener('click', () => hideDialog());
     dBtns.appendChild(acc);
     dBtns.style.display = '';
@@ -470,20 +646,23 @@ export function createQuest({ scene, world, progress, guide, materials, animals,
     const def = QUESTS[idx];
     cooldownUntil = Date.now() + DECLINE_COOLDOWN;
     persist();
-    say('那真是可惜啊……'); // user 2026-12-19
+    say(t('quest.say.decline')); // user 2026-12-19
     dBtns.innerHTML = '';
     setTimeout(() => { if (dialogMode === 'declined') hideDialog(); }, 1600);
     dialogMode = 'declined';
     render(); // 拒绝后清空任务栏（user 2026-12-20）
   }
-  function deliverCurrent() {
-    const def = QUESTS[idx];
+  function deliverCurrent(defArg) {
+    const def = defArg || QUESTS[idx];
+    if (!def) return;
+    const inst = getInstance(def.id, true);
     if (def.type === 'bring') {
       const n = animals ? animals.sendFollowersHome((id, art) => id === def.bring.species && (!def.bring.art || art === def.bring.art)) : 0;
-      deliveries[def.id] = (deliveries[def.id] || 0) + n;
-      if (deliveries[def.id] < def.need) { // 两只狗分两次：还差一只
+      inst.deliveries[def.id] = (inst.deliveries[def.id] || 0) + n;
+      deliveries = inst.deliveries;
+      if (inst.deliveries[def.id] < def.need) { // 两只狗分两次：还差一只
         persist();
-        say(`收到了！不过还差 ${def.need - deliveries[def.id]} 只呢。`);
+        say(t('quest.say.deliverPartial', { n: def.need - inst.deliveries[def.id] }));
         dBtns.innerHTML = '';
         setTimeout(() => { if (dialogMode === 'deliver') hideDialog(); }, 1600);
         render();
@@ -491,13 +670,18 @@ export function createQuest({ scene, world, progress, guide, materials, animals,
       }
     } else if (def.type === 'scrap' || def.type === 'fish' || def.type === 'star') {
       // 交付材料：从持有库存扣除，地图图例（读 held 数量）随之减少。
-      // 星星任务按 did 的 need 扣；树叶/花瓣/鱼等按各自 kind 扣。
       const kind = def.type === 'scrap' ? def.kind : def.type;
       progress.spend(kind, def.need);
     }
-    idx += 1;
-    accepted = false;
-    baseCounts = {};
+    // Mark THIS instance done; leave other in-flight tasks untouched.
+    inst.done = true; inst.accepted = false;
+    // Advance the chain head only if this was the focus task.
+    if (def.id === focusId || idx === QUESTS.indexOf(def)) {
+      idx = QUESTS.indexOf(def) + 1;
+      accepted = false;
+      baseCounts = {};
+      focusId = null;
+    }
     persist();
     hideDialog();
     render();
@@ -505,15 +689,16 @@ export function createQuest({ scene, world, progress, guide, materials, animals,
   let dialogCine = false;
 
   function openOffer(def) {
+    refreshDialogName();
     say(def.villagerSay);
     dBtns.innerHTML = '';
     const acc = document.createElement('button');
-    acc.className = 'qd-btn'; acc.textContent = '接受';
-    acc.addEventListener('click', () => acceptCurrent());
+    acc.className = 'qd-btn'; acc.textContent = t('quest.btn.accept');
+    acc.addEventListener('click', () => acceptCurrent(def));
     dBtns.appendChild(acc);
     if (!def.forced) {
       const dec = document.createElement('button');
-      dec.className = 'qd-btn ghost'; dec.textContent = '拒绝';
+      dec.className = 'qd-btn ghost'; dec.textContent = t('quest.btn.decline');
       dec.addEventListener('click', () => declineCurrent());
       dBtns.appendChild(dec);
     }
@@ -524,21 +709,27 @@ export function createQuest({ scene, world, progress, guide, materials, animals,
     dialogMode = 'offer';
   }
   function openDeliver(def) {
-    say(`${def.title}——让我看看……都齐了！太棒了，这本书又厚了一页。`);
+    refreshDialogName();
+    say(def.npc === 'mermaid' ? t('quest.pearl5.deliver') : t('quest.say.deliverDone', { title: def.title }));
     dBtns.innerHTML = '';
     const del = document.createElement('button');
-    del.className = 'qd-btn gold'; del.textContent = '交付';
-    del.addEventListener('click', () => deliverCurrent());
+    del.className = 'qd-btn gold'; del.textContent = t('quest.btn.deliver');
+    del.addEventListener('click', () => deliverCurrent(def));
     dBtns.appendChild(del);
     dBtns.style.display = '';
     dialog.classList.remove('hidden');
     dialogMode = 'deliver';
   }
   function openOngoing(def) {
-    say(`${def.hint}。我等着呢。`);
+    refreshDialogName();
+    // The mermaid's reminders use her own lines; other tasks use the granny's generic hint.
+    if (def.npc === 'mermaid') {
+      const p = progressOf(def);
+      say(p.cur >= p.need ? t('quest.pearl5.ready') : t('quest.pearl5.ongoing'));
+    } else say(t('quest.say.ongoing', { hint: def.hint }));
     dBtns.innerHTML = '';
     const ok = document.createElement('button');
-    ok.className = 'qd-btn ghost'; ok.textContent = '知道了';
+    ok.className = 'qd-btn ghost'; ok.textContent = t('quest.btn.ok');
     ok.addEventListener('click', () => hideDialog());
     dBtns.appendChild(ok);
     dBtns.style.display = '';
@@ -547,35 +738,53 @@ export function createQuest({ scene, world, progress, guide, materials, animals,
   }
 
   // ---- quest bar render --------------------------------------------------------------------------
+  /** Click a task row in the quest bar: focus it (highlight) without affecting its progress. */
+  function focusTask(id) {
+    focusTaskId = (focusTaskId === id) ? null : id;
+    persist();
+    render();
+  }
+
   function render() {
     if (stage === 'keys') {
-      // 引导任务一：找齐五枚水晶钥匙，破除序章迷雾（进度由 puzzles.js 的 'puzzle:key' 事件驱动刷新）
-      qTitle.textContent = '找到五个水晶钥匙破除迷雾';
-      qProg.textContent = `${Math.min(keyCount(), 5)} / 5`;
+      renderBar([{ title: t('quest.keys.title'), progress: `${Math.min(keyCount(), 5)} / 5` }]);
       return;
     }
     if (stage === 'granny') {
-      // 引导任务二：镜头演出结束后，任务栏改为「寻找材料收集婆婆」
-      qTitle.textContent = '寻找材料收集婆婆';
-      qProg.textContent = '循着光柱去她身边';
+      renderBar([{ title: t('quest.granny.title'), progress: t('quest.granny.progress') }]);
       return;
     }
+    // All accepted, undelivered tasks — each with its own independent progress.
+    const active = activeInstances();
+    if (active.length) {
+      const items = active.map((def) => {
+        const inst = instances[def.id];
+        const p = progressOf(def, inst);
+        return {
+          id: def.id,
+          npc: active.length > 1 ? (def.npc === 'mermaid' ? t('quest.dialog.mermaid') : t('quest.dialog.name')) : null,
+          title: def.title,
+          progress: def.type === 'bring'
+            ? t('quest.progress.bring', { cur: p.cur, need: p.need })
+            : `${Math.min(p.cur, p.need)} / ${p.need}`,
+          focus: focusTaskId === def.id,
+        };
+      });
+      renderBar(items);
+      return;
+    }
+    // No active tasks: show the chain's next beat (guide / done / empty).
     if (idx >= QUESTS.length) {
-      qTitle.textContent = '十二段故事都已收集';
-      qProg.textContent = '这本书，如今是你的了 ✓';
+      renderBar([{ title: t('quest.done.title'), progress: t('quest.pearl5.after') }]);
       return;
     }
     const def = QUESTS[idx];
-    if (!accepted) {
-      // 拒绝任务 / 完成当前任务后：清空任务栏内容（user 2026-12-20）。
-      // 下次靠近婆婆重新接取任务时，acceptCurrent() → render() 会重新填上任务内容。
-      qTitle.textContent = '';
-      qProg.textContent = '';
+    // After the 12 land tasks: the undersea pearl task teases the player until the mermaid hands it out.
+    if (def.npc === 'mermaid') {
+      renderBar([{ title: t('quest.pearl5.title'), progress: t('quest.pearl5.guide') }]);
       return;
     }
-    const p = progressOf(def);
-    qTitle.textContent = def.title;
-    qProg.textContent = def.type === 'bring' ? `${p.cur} / ${p.need}（带来后到村民处交付）` : `${Math.min(p.cur, p.need)} / ${p.need}`;
+    renderBar([]); // refused / between tasks: empty bar (user 2026-12-20)
   }
 
   // ---- cinematic: five keys done → fly to the material collector → cut back ----------------------
@@ -596,7 +805,7 @@ export function createQuest({ scene, world, progress, guide, materials, animals,
     dialogCine = true;
     // 先等上一个提示完全消失，再提示一句；提示停留并看清后，才转移视角到婆婆（user 2026-12-20）
     setTimeout(() => {
-      showCue('材料收集婆婆似乎有话要对我说', CUE_MS);
+      showCue(t('quest.cue.granny'), CUE_MS);
       setTimeout(() => {
         hideCue();
         if (followRef) followRef.setCinematic(house.door.x, house.door.z);
@@ -623,19 +832,33 @@ export function createQuest({ scene, world, progress, guide, materials, animals,
     if (house) {
       buildMarkers(house);
       if (animals && animals.setAvoidPoint) animals.setAvoidPoint({ x: house.door.x, z: house.door.z, r: 1 });
-      if (guide) guide.registerHint({ id: 'quest_house', x: house.door.x, z: house.door.z, r: 2, text: '是来给我送材料的吗？' });
+      // Pass a function, not a pre-resolved string: the hint fires minutes after boot, by which
+      // time the player may have switched to English in the settings menu (bug 2026-12-21).
+      if (guide) guide.registerHint({ id: 'quest_house', x: house.door.x, z: house.door.z, r: 2, text: () => t('quest.hint.house') });
     }
     render();
   }
 
   // ---- per-frame ---------------------------------------------------------------------------------
   let nearTimer = 0;
+  let _lastPearl = -1;
   function update(dt, p) {
     if (!villager) return;
     clock += dt;
-    // villager sway
-    villager.rotation.z = Math.sin(clock * 1.15) * 0.05;
-    villager.rotation.y = baseFace + Math.sin(clock * 0.7) * 0.12;
+    // Undersea pearl task: refresh the quest bar live as pearls are collected (cross-realm).
+    if (activeInstances().some((d) => d.type === 'pearl')) {
+      const pc = pearlCount();
+      if (pc !== _lastPearl) { _lastPearl = pc; render(); }
+    }
+    // whole-card granny: gentle sway + bearing-based whole-card switch (side mirrors for left flank)
+    villager.rotation.z = Math.sin(clock * 1.15) * 0.04;
+    // which side of her is the player on? angle relative to the direction she faces (baseFace)
+    const bearing = (house && p)
+      ? Math.atan2(p.x - house.door.x, p.z - house.door.z) - baseFace
+      : 0;
+    const localAngle = Math.atan2(Math.sin(bearing), Math.cos(bearing)); // wrap to [-PI, PI]
+    villager.rotation.y = baseFace + Math.sin(clock * 0.7) * 0.10 + localAngle * 0.12;
+    if (figure && figure.setView) figure.setView(localAngle);
 
     // 引导阶段一：找水晶钥匙（由 puzzles.js 管理拾取与事件）——不触发星星/村民对话
     if (stage === 'keys') {
@@ -650,45 +873,80 @@ export function createQuest({ scene, world, progress, guide, materials, animals,
       return;
     }
 
-    if (idx >= QUESTS.length) return; // all twelve told: she rests
-
-    const def = QUESTS[idx];
-    const now = Date.now();
-
-    // night stars: only while the star quest is accepted
-    if (def.type === 'star' && accepted) { ensureStars(p); pickupStars(p); }
-    else for (const s of stars) s.mesh.visible = false;
-
-    // camel touches (touch quest)
-    if (def.type === 'touch' && accepted && animals) {
-      for (const a of animals.list()) {
-        if (a.id !== def.bring.species) continue;
-        const key = `${Math.round(a.x)},${Math.round(a.z)}`;
-        if (camelTouched.includes(key)) continue;
-        if (Math.hypot(a.x - p.x, a.z - p.z) < 0.9) { camelTouched.push(key); persist(); render(); }
+    // Collectables / touch detection run for EVERY accepted task instance, not just the chain head.
+    let anyStar = false;
+    for (const def of activeInstances()) {
+      const inst = instances[def.id];
+      if (def.type === 'star') { anyStar = true; ensureStars(p); pickupStars(p); }
+      if (def.type === 'touch' && animals) {
+        for (const a of animals.list()) {
+          if (a.id !== def.bring.species) continue;
+          const key = `${Math.round(a.x)},${Math.round(a.z)}`;
+          if (inst.camelTouched.includes(key)) continue;
+          if (Math.hypot(a.x - p.x, a.z - p.z) < 0.9) { inst.camelTouched.push(key); persist(); render(); }
+        }
       }
     }
+    if (!anyStar) for (const s of stars) s.mesh.visible = false;
 
-    // near-villager dialog flow
-    const near = house && Math.hypot(p.x - house.door.x, p.z - house.door.z) < NEAR_VILLAGER;
-    const cineHold = dialogCine && dialogMode === 'offer'; // tutorial cutscene: the dialog stays up
-    if (!near && !cineHold) {
-      if (dialogOpen()) hideDialog();
-      return;
-    }
-    if (!near && cineHold) return; // cinematic carries the dialog while he is far away
-    if (dialogMode === 'offer' || dialogMode === 'deliver') return; // already talking
-    if (dialogMode === 'declined') return; // she says her line, then falls silent
-    if (dialogMode === 'ongoing' && near) return; // stays up while he lingers
+    // ---- near-NPC dialog flow (multi-NPC) -------------------------------------------------------
+    // Detect which NPC the hero is standing by, then act on THAT npc's tasks. Several NPCs may
+    // hold tasks at once; each NPC only ever offers / receives its own tasks.
+    const now = Date.now();
+    const npc = npcByPosition(p);           // 'granny' | 'mermaid' | null
+    const near = !!npc;
+    const cineHold = dialogCine && dialogMode === 'offer'; // tutorial cutscene: dialog stays up
+    if (!near && !cineHold) { if (dialogOpen()) hideDialog(); return; }
+    if (!near && cineHold) return;
+    if (dialogMode === 'offer' || dialogMode === 'deliver' || dialogMode === 'declined') return;
+    if (dialogMode === 'ongoing' && near) return;
 
-    if (accepted) {
-      if (progressDone(def) || bringAtDoor(def)) { openDeliver(def); render(); }
-      else if (nearTimer <= 0) { openOngoing(def); nearTimer = 4; } // re-show the hint every 4 s
-    } else if (now >= cooldownUntil) {
-      if (dialogMode !== 'offer') openOffer(def);
-    }
+    const inter = npcInteraction(npc, p);   // { def, inst, mode:'deliver'|'ongoing'|'offer' } | null
+    if (inter) {
+      focusId = inter.def.id;              // talking to this NPC focuses its task
+      if (inter.mode === 'deliver') { openDeliver(inter.def); render(); }
+      else if (inter.mode === 'offer') {
+        if (now >= cooldownUntil && dialogMode !== 'offer') openOffer(inter.def);
+      } else if (nearTimer <= 0) { openOngoing(inter.def); nearTimer = 4; }
+    } else if (dialogOpen()) hideDialog();
     nearTimer -= dt;
     if (nearTimer < -4) nearTimer = 0;
+  }
+
+  /** Which NPC is the hero next to right now? */
+  function npcByPosition(p) {
+    if (!p) return null;
+    if (house && Math.hypot(p.x - house.door.x, p.z - house.door.z) < NEAR_VILLAGER) return 'granny';
+    const uw = state.underwater;
+    if (uw && typeof uw.debugSeaquest === 'function') {
+      const s = uw.debugSeaquest();
+      if (s && s.mermaid && Math.hypot(p.x - s.mermaid.x, p.z - s.mermaid.z) < NEAR_VILLAGER) return 'mermaid';
+    }
+    return null;
+  }
+  /** Pick the NPC's interactive task: a ready-to-deliver accepted task first, else the offerable
+   *  chain head belonging to this NPC, else an in-progress task for the "ongoing" hint. */
+  function npcInteraction(npc, p) {
+    if (!npc) return null;
+    const defsForNpc = QUESTS.filter((q) => (q.npc || 'granny') === npc);
+    // 1) accepted task of this NPC that is ready to hand in
+    for (const def of defsForNpc) {
+      const inst = instances[def.id];
+      if (inst && inst.accepted && !inst.done && (progressDone(def, inst) || bringAtDoor(def))) {
+        return { def, inst, mode: 'deliver' };
+      }
+    }
+    // 2) chain head belongs to this NPC and not accepted -> offer it
+    const head = QUESTS[idx];
+    if (head && (head.npc || 'granny') === npc && !accepted) {
+      return { def: head, inst: null, mode: 'offer' };
+    }
+    // 3) any in-progress task of this NPC -> ongoing hint
+    for (const def of defsForNpc) {
+      const inst = instances[def.id];
+      if (inst && inst.accepted && !inst.done) return { def, inst, mode: 'ongoing' };
+    }
+    return null;
   }
   function dialogOpen() { return !dialog.classList.contains('hidden'); }
 
@@ -705,9 +963,33 @@ export function createQuest({ scene, world, progress, guide, materials, animals,
   });
   // 引导三及后续：任务道具（树叶/花瓣/鱼/星星/羽毛/贝壳/雪花等）拾取后实时刷新任务栏数量。
   // 这些道具由 scraps.js / fishing.js / quest.js 经 progress.collect() 放下，统一发 'game:collect'。
-  bus.on('game:collect', () => { if (stage === 'quest' && accepted) render(); });
-  bus.on('game:lantern', () => { if (stage === 'quest' && accepted) render(); });
-  bus.on('game:explore', () => { if (stage === 'quest' && accepted) render(); });
+  bus.on('game:collect', () => { if (stage === 'quest' && activeInstances().length) render(); });
+  bus.on('game:lantern', () => { if (stage === 'quest' && activeInstances().length) render(); });
+  bus.on('game:explore', () => { if (stage === 'quest' && activeInstances().length) render(); });
+  // 语言切换：任务栏、已打开对话框的标题与按钮即时刷新为新语言
+  bus.on('i18n:changed', () => {
+    const cap = bar.querySelector('.q-cap');
+    if (cap) cap.textContent = t('quest.bar.cap');
+    render();
+    if (dialogOpen()) refreshDialogName();
+    const offerDef = (focusId && QUESTS.find((q) => q.id === focusId)) || QUESTS[idx];
+    if (dialogOpen() && dialogMode === 'offer' && offerDef) {
+      say(offerDef.villagerSay);
+      dTitle.style.display = 'none';
+      dBtns.innerHTML = '';
+      const acc = document.createElement('button');
+      acc.className = 'qd-btn'; acc.textContent = t('quest.btn.accept');
+      acc.addEventListener('click', () => acceptCurrent(offerDef));
+      dBtns.appendChild(acc);
+      if (!offerDef.forced) {
+        const dec = document.createElement('button');
+        dec.className = 'qd-btn ghost'; dec.textContent = t('quest.btn.decline');
+        dec.addEventListener('click', () => declineCurrent());
+        dBtns.appendChild(dec);
+      }
+      dBtns.style.display = '';
+    }
+  });
 
   // ---- api ---------------------------------------------------------------------------------------
   return {
@@ -722,26 +1004,48 @@ export function createQuest({ scene, world, progress, guide, materials, animals,
       if (stage === 'quest' && idx >= QUESTS.length) return null; // all told: she rests
       return { x: house.door.x, z: house.door.z };
     },
+    /** True once the twelve SURFACE tasks are done (the undersea pearl task is current or later).
+     *  The surface portal unlocks here — NOT after pearl5, which requires entering the sea. */
+    allDone() { return stage === 'quest' && idx >= QUESTS.length - 1; },
     activeQuest() {
-      if (stage === 'keys') return { title: '找到五个水晶钥匙破除迷雾', progress: `${Math.min(keyCount(), 5)} / 5` };
-      if (stage === 'granny') return { title: '寻找材料收集婆婆', progress: '循着光柱去她身边' };
-      if (idx >= QUESTS.length) return { title: '十二段故事都已收集', progress: '这本书，如今是你的了 ✓' };
-      const def = QUESTS[idx];
-      if (!accepted) return { title: '完成序章后，新的委托将会到来', progress: '回到收集屋的婆婆身边' };
-      const p = progressOf(def);
-      return { title: def.title, progress: `${Math.min(p.cur, p.need)} / ${p.need}` };
+      if (stage === 'keys') return { title: t('quest.keys.title'), progress: `${Math.min(keyCount(), 5)} / 5` };
+      if (stage === 'granny') return { title: t('quest.granny.title'), progress: t('quest.granny.progress') };
+      const active = activeInstances();
+      if (active.length) {
+        const def = active[0];
+        const p = progressOf(def, instances[def.id]);
+        return { title: def.title, progress: `${Math.min(p.cur, p.need)} / ${p.need}` };
+      }
+      if (idx >= QUESTS.length) return { title: t('quest.done.title'), progress: t('quest.pearl5.after') };
+      const head = QUESTS[idx];
+      if (head && head.npc === 'mermaid') return { title: t('quest.pearl5.title'), progress: t('quest.pearl5.guide') };
+      return { title: t('quest.wait.title'), progress: t('quest.wait.progress') };
+    },
+    /** All currently accepted tasks (for multi-task UI / QA): [{ id, npc, title, cur, need }]. */
+    activeTasks() {
+      return activeInstances().map((def) => {
+        const p = progressOf(def, instances[def.id]);
+        return { id: def.id, npc: def.npc || 'granny', title: def.title, cur: p.cur, need: p.need };
+      });
     },
     dispose() { bar.remove(); style.remove(); dialog.remove(); },
+    /** Close any open NPC dialog (used on realm changes so it never carries across worlds). */
+    closeDialog() { if (dialogOpen()) hideDialog(); },
     debugHouse() { return house ? { x: +house.x.toFixed(1), z: +house.z.toFixed(1), model: house.model, solitary: !!house.solitary, door: { x: +house.door.x.toFixed(1), z: +house.door.z.toFixed(1) } } : null; },
     /** Test hooks: inspect and drive the chain without clicking the DOM. */
     debugState() {
       const def = QUESTS[idx] || null;
       return {
         stage, keyCount: keyCount(), idx, accepted, dialogMode, dialogOpen: dialogOpen(),
-        title: stage === 'keys' ? '找到五个水晶钥匙破除迷雾' : (stage === 'granny' ? '寻找材料收集婆婆' : (def ? def.title : null)),
+        title: stage === 'keys' ? t('quest.keys.title') : (stage === 'granny' ? t('quest.granny.title') : (def ? def.title : null)),
         progress: stage === 'keys' ? { cur: Math.min(keyCount(), 5), need: 5 }
           : (stage === 'granny' ? null : (def ? progressOf(def) : null)),
-        cooldownUntil, tutorLaunched, deliveries: { ...deliveries },
+        cooldownUntil, tutorLaunched, deliveries: { ...deliveries }, focusId, focusTaskId,
+        activeTasks: this.activeTasks ? this.activeTasks() : [],
+        instances: Object.fromEntries(Object.entries(instances).map(([k, v]) => [k, {
+          npc: v.npc, accepted: v.accepted, done: v.done,
+          baseCounts: { ...v.baseCounts }, deliveries: { ...v.deliveries }, camelTouched: v.camelTouched.slice(),
+        }])),
         night: daynight ? daynight.night : false,
         stars: stars.filter((s) => s.alive).map((s) => [+s.x.toFixed(1), +s.z.toFixed(1)]),
       };
@@ -755,9 +1059,24 @@ export function createQuest({ scene, world, progress, guide, materials, animals,
     /** Test hook: hand in the current bring-quest as if the animals were delivered. */
     debugFillDeliveries() {
       const def = QUESTS[idx];
-      if (def && def.type === 'bring') { deliveries[def.id] = def.need; persist(); render(); }
+      if (def && def.type === 'bring') {
+        const inst = getInstance(def.id, true);
+        inst.deliveries[def.id] = def.need; deliveries = inst.deliveries;
+        persist(); render();
+      }
     },
-    debugAccept() { acceptCurrent(); },
+    debugAccept(id) {
+      if (id) { const def = QUESTS.find((q) => q.id === id); if (!def) return; focusId = def.id; acceptCurrent(def); }
+      else acceptCurrent();
+    },
+    /** QA: accept an arbitrary task by id even when it is not the chain head (multi-task test). */
+    debugAcceptAny(id) {
+      const def = QUESTS.find((q) => q.id === id);
+      if (!def) return false;
+      focusId = def.id;
+      acceptCurrent(def);
+      return true;
+    },
     debugDecline() { declineCurrent(); },
     debugDeliver() { deliverCurrent(); },
     debugClearCooldown() { cooldownUntil = 0; persist(); },
